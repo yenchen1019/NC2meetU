@@ -5,12 +5,12 @@
  * 真正保護資料的是 firestore.rules 安全規則。
  */
 window.FIREBASE_CONFIG = {
-  apiKey: 'REPLACE_ME',
-  authDomain: 'REPLACE_ME.firebaseapp.com',
-  projectId: 'REPLACE_ME',
-  storageBucket: 'REPLACE_ME.appspot.com',
-  messagingSenderId: 'REPLACE_ME',
-  appId: 'REPLACE_ME',
+  apiKey: 'AIzaSyCyuA11HlYCMMTVms3cCeWisceghfqfls8',
+  authDomain: 'nc2meetu-8b2cd.firebaseapp.com',
+  projectId: 'nc2meetu-8b2cd',
+  storageBucket: 'nc2meetu-8b2cd.firebasestorage.app',
+  messagingSenderId: '962815759213',
+  appId: '1:962815759213:web:1d2024ca8a04b5f7d90064',
 };
 
 /** 登入頁是否顯示示範帳號按鈕（執行 scripts/seed.mjs 建立示範資料後再打開） */
