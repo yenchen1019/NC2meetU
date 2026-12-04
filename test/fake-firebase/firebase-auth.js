@@ -10,6 +10,7 @@ function makeUser(email) {
   const a = accounts()[email];
   return {
     uid: a.uid, email, emailVerified: !!a.emailVerified, displayName: a.displayName || null,
+    providerData: [{ providerId: a.google ? 'google.com' : 'password' }],
     getIdToken: async () => 'fake-token',
   };
 }
@@ -61,4 +62,18 @@ export async function reauthenticateWithCredential(user, cred) {
 }
 export async function updatePassword(user, next) {
   const all = accounts(); all[user.email].password = next; saveAccounts(all);
+}
+
+// Google 登入：測試以 window.__fakeGoogle = { email, name } 模擬使用者在彈出視窗選的帳號
+export class GoogleAuthProvider { setCustomParameters(p) { this.params = p; } }
+export async function signInWithPopup(a, provider) {
+  window.__lastGoogleParams = provider.params;
+  const pick = window.__fakeGoogle;
+  if (!pick) throw err('auth/popup-closed-by-user');
+  const all = accounts();
+  if (!all[pick.email]) all[pick.email] = { uid: 'g' + Math.random().toString(36).slice(2, 12), emailVerified: true, displayName: pick.name, google: true };
+  else all[pick.email].google = true;
+  saveAccounts(all);
+  setCurrent(makeUser(pick.email));
+  return { user: auth.currentUser };
 }

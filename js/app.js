@@ -299,17 +299,65 @@ const pageHead = (title, sub = '', extra = '') =>
 /* ==========================================================
  * 頁面：登入 / 註冊
  * ========================================================== */
-function authSide() {
-  return `<aside class="auth-side">
-    <h2>找到真正適合你的語言學伴</h2>
-    <p>把分散在各平臺的徵語伴資訊集中起來，依語言、程度、學習目標與可交流時段媒合，從「找人」到「約好第一次交流」一次完成。</p>
-    <ul class="feature-list">
-      <li><b>🔍 集中搜尋</b><span>只顯示仍在使用平臺的政大同學，不再四處發文等回覆。</span></li>
-      <li><b>🎯 條件媒合</b><span>依母語、目標語言、程度、目標與交流方式計算契合度。</span></li>
-      <li><b>📅 時段協調</b><span>自動找出雙方共同空檔，提出並確認交流時間。</span></li>
-      <li><b>🔒 安全與隱私</b><span>聯絡方式僅在配對成功後揭露，並提供檢舉與封鎖機制。</span></li>
+/* ---------- 曾經登入的帳號（只存在這台裝置的瀏覽器） ---------- */
+const SavedAccounts = {
+  KEY: 'nc2meetu-saved-accounts',
+  list() {
+    try { return JSON.parse(localStorage.getItem(this.KEY)) || []; } catch { return []; }
+  },
+  save(list) {
+    try { localStorage.setItem(this.KEY, JSON.stringify(list.slice(0, 5))); } catch { /* 無痕模式等情況可忽略 */ }
+  },
+  add(acc) {
+    this.save([{ ...acc, lastAt: Date.now() }, ...this.list().filter(a => a.email !== acc.email)]);
+  },
+  remove(email) {
+    this.save(this.list().filter(a => a.email !== email));
+  },
+};
+
+const ICONS = {
+  swap: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3l4 4-4 4"/><path d="M3 11V9a2 2 0 0 1 2-2h16"/><path d="M7 21l-4-4 4-4"/><path d="M21 13v2a2 2 0 0 1-2 2H3"/></svg>',
+  shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>',
+  lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
+  spark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/></svg>',
+  cap: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c2 2 10 2 12 0v-5"/></svg>',
+  mail: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>',
+};
+
+/** 登入相關頁面的共用外框：上方品牌主視覺＋下方白色卡片 */
+function authShell(content, compact = false) {
+  return `<div class="auth-page">
+    <header class="auth-hero ${compact ? 'compact' : ''}">
+      <div class="hero-deco" aria-hidden="true"><span class="d1">Aa</span><span class="d2">あ</span><span class="d3">한</span><span class="d4">文</span><span class="d5">¿?</span></div>
+      <div class="app-icon">${ICONS.swap}</div>
+      <div class="hero-brand">NC²<span>meetU</span></div>
+      <p class="hero-sub">政在找語伴・你教我母語，我陪你練口說</p>
+      ${compact ? '' : `<div class="hero-pills">
+        <span>${ICONS.shield}政大信箱認證</span>
+        <span>${ICONS.lock}配對後才公開聯絡方式</span>
+        <span>${ICONS.spark}互補智慧媒合</span>
+      </div>`}
+    </header>
+    <section class="auth-sheet">${content}</section>
+  </div>`;
+}
+
+const googleButton = label => `<button type="button" class="btn-google" data-action="google-login">${ICONS.cap}<span>${label}</span></button>`;
+
+function savedAccountsHtml() {
+  const list = SavedAccounts.list();
+  if (!list.length) return '';
+  return `<div class="saved-accounts">
+    <p class="saved-title">曾經登入的帳號</p>
+    <ul>${list.map(a => `
+      <li><button type="button" class="saved-acc" data-action="saved-login" data-email="${esc(a.email)}" data-google="${a.google ? '1' : ''}">
+        <span class="avatar sm" style="background:${a.google ? '#3b5bdb' : '#12b886'}">${esc([...(a.name || a.email)][0])}</span>
+        <span class="grow"><strong>${esc(a.name || a.email.split('@')[0])}</strong><small>${esc(a.email)}</small></span>
+        <span class="acc-tag">${a.google ? 'Google' : '信箱'}</span>
+      </button><button type="button" class="icon-btn acc-remove" data-action="saved-remove" data-email="${esc(a.email)}" aria-label="從這台裝置移除 ${esc(a.email)}">×</button></li>`).join('')}
     </ul>
-  </aside>`;
+  </div>`;
 }
 
 function viewLogin() {
@@ -319,74 +367,61 @@ function viewLogin() {
     ['Emma Johnson（英文母語・學中文）', '113ex003@nccu.edu.tw', 'demo123'],
     ['平台管理者', 'admin@nccu.edu.tw', 'admin123'],
   ];
-  return `<div class="auth-wrap">
-    <section class="auth-card">
-      <div class="brand big"><span class="brand-logo">語</span><span>政在找語伴<small>NC²meetU 語言學伴媒合系統</small></span></div>
-      <h1>登入</h1>
-      <form data-form="login" novalidate>
-        <label class="field"><span>政大信箱</span><input type="email" name="email" autocomplete="username" placeholder="學號@nccu.edu.tw" required></label>
-        <label class="field"><span>密碼</span><input type="password" name="password" autocomplete="current-password" required></label>
-        <button class="btn primary block" type="submit">登入</button>
-      </form>
-      <p class="center"><a href="#/forgot">忘記密碼？</a>・還沒有帳號？<a href="#/register">立即註冊</a></p>
-      ${demos.length ? `<div class="demo-box">
-        <strong>示範帳號（點選自動填入）</strong>
-        ${demos.map(([label, email, pw]) => `<button class="demo-btn" data-action="fill-login" data-email="${email}" data-pw="${pw}">${esc(label)}<small>${email}</small></button>`).join('')}
-      </div>` : ''}
-    </section>
-    ${authSide()}
-  </div>`;
+  return authShell(`
+    <h1>歡迎來到 NC²meetU</h1>
+    <p class="muted sheet-lead">僅限政大學生使用，請用學校帳號登入。</p>
+    ${googleButton('使用政大 Google 帳號登入')}
+    ${savedAccountsHtml()}
+    <div class="or-divider"><span>或用學校信箱</span></div>
+    <form data-form="login" novalidate>
+      <label class="field"><span>政大信箱</span><input type="email" name="email" autocomplete="username" placeholder="學號@nccu.edu.tw" required></label>
+      <label class="field"><span>密碼</span><input type="password" name="password" autocomplete="current-password" required></label>
+      <button class="btn block btn-outline" type="submit">${ICONS.mail}登入</button>
+    </form>
+    <p class="center sheet-links"><a href="#/forgot">忘記密碼？</a><span>・</span>還沒有帳號？<a href="#/register">立即註冊</a></p>
+    ${demos.length ? `<div class="demo-box">
+      <strong>示範帳號（點選自動填入）</strong>
+      ${demos.map(([label, email, pw]) => `<button class="demo-btn" data-action="fill-login" data-email="${email}" data-pw="${pw}">${esc(label)}<small>${email}</small></button>`).join('')}
+    </div>` : ''}`);
 }
 
 function viewRegister() {
-  return `<div class="auth-wrap">
-    <section class="auth-card">
-      <div class="brand big"><span class="brand-logo">語</span><span>政在找語伴<small>NC²meetU 語言學伴媒合系統</small></span></div>
-      <h1>註冊帳號</h1>
-      <p class="muted">目前僅開放政治大學師生以 ${C.EMAIL_DOMAIN} 信箱註冊。送出後系統會寄出驗證信，完成信箱驗證才能開始使用，以確保每位使用者都是政大成員。</p>
-      <form data-form="register" novalidate>
-        <label class="field"><span>顯示名稱</span><input name="name" maxlength="30" required></label>
-        <label class="field"><span>政大信箱</span><input type="email" name="email" placeholder="學號${C.EMAIL_DOMAIN}" required></label>
-        <label class="field"><span>密碼（至少 6 碼）</span><input type="password" name="password" autocomplete="new-password" required></label>
-        <label class="field"><span>確認密碼</span><input type="password" name="password2" autocomplete="new-password" required></label>
-        <label class="check"><input type="checkbox" name="agree"> 我已了解：平臺不會在未經我同意下公開聯絡方式；違反社群規範的帳號可能被停權。</label>
-        <button class="btn primary block" type="submit">建立帳號</button>
-      </form>
-      <p class="center">已有帳號？<a href="#/login">返回登入</a></p>
-    </section>
-    ${authSide()}
-  </div>`;
+  return authShell(`
+    <h1>建立帳號</h1>
+    <p class="muted sheet-lead">用政大 Google 帳號最快，不用另外驗證信箱。</p>
+    ${googleButton('使用政大 Google 帳號註冊')}
+    <div class="or-divider"><span>或用學校信箱註冊</span></div>
+    <form data-form="register" novalidate>
+      <label class="field"><span>顯示名稱</span><input name="name" maxlength="30" required></label>
+      <label class="field"><span>政大信箱</span><input type="email" name="email" placeholder="學號${C.EMAIL_DOMAIN}" required></label>
+      <label class="field"><span>密碼（至少 6 碼）</span><input type="password" name="password" autocomplete="new-password" required></label>
+      <label class="field"><span>確認密碼</span><input type="password" name="password2" autocomplete="new-password" required></label>
+      <label class="check"><input type="checkbox" name="agree"> 我已了解：平臺不會在未經我同意下公開聯絡方式；違反社群規範的帳號可能被停權。</label>
+      <p class="hint">送出後會寄驗證信到你的政大信箱，完成驗證才能開始使用。</p>
+      <button class="btn primary block" type="submit">建立帳號</button>
+    </form>
+    <p class="center sheet-links">已有帳號？<a href="#/login">返回登入</a></p>`, true);
 }
 
 function viewForgot() {
-  return `<div class="auth-wrap">
-    <section class="auth-card">
-      <div class="brand big"><span class="brand-logo">語</span><span>政在找語伴<small>NC²meetU 語言學伴媒合系統</small></span></div>
-      <h1>重設密碼</h1>
-      <p class="muted">輸入註冊時使用的政大信箱，我們會寄送重設密碼的連結給你。</p>
-      <form data-form="forgot" novalidate>
-        <label class="field"><span>政大信箱</span><input type="email" name="email" autocomplete="username" placeholder="學號${C.EMAIL_DOMAIN}" required></label>
-        <button class="btn primary block" type="submit">寄送重設連結</button>
-      </form>
-      <p class="center"><a href="#/login">返回登入</a></p>
-    </section>
-    ${authSide()}
-  </div>`;
+  return authShell(`
+    <h1>重設密碼</h1>
+    <p class="muted sheet-lead">輸入註冊時使用的政大信箱，我們會寄送重設密碼的連結。用 Google 登入的帳號不需要密碼。</p>
+    <form data-form="forgot" novalidate>
+      <label class="field"><span>政大信箱</span><input type="email" name="email" autocomplete="username" placeholder="學號${C.EMAIL_DOMAIN}" required></label>
+      <button class="btn primary block" type="submit">寄送重設連結</button>
+    </form>
+    <p class="center sheet-links"><a href="#/login">返回登入</a></p>`, true);
 }
 
 function viewVerify() {
   const email = Store.authUser?.email || '';
-  return `<div class="auth-wrap">
-    <section class="auth-card">
-      <div class="brand big"><span class="brand-logo">語</span><span>政在找語伴<small>NC²meetU 語言學伴媒合系統</small></span></div>
-      <h1>📬 請驗證你的政大信箱</h1>
-      <p>我們已寄出驗證信到 <b>${esc(email)}</b>。請到政大信箱點選信中的連結，完成後回到這裡按下「我已完成驗證」。</p>
-      <p class="hint">沒收到信？請檢查垃圾郵件匣，或重新寄送。驗證是為了確認每位使用者都是政大成員，降低假帳號與騷擾的風險。</p>
-      <button class="btn primary block" data-action="check-verified">我已完成驗證</button>
-      <p class="center"><button class="link-btn" data-action="resend-verify">重新寄送驗證信</button>・<button class="link-btn" data-action="logout">改用其他帳號</button></p>
-    </section>
-    ${authSide()}
-  </div>`;
+  return authShell(`
+    <h1>📬 請驗證你的政大信箱</h1>
+    <p>我們已寄出驗證信到 <b>${esc(email)}</b>。請到政大信箱點選信中的連結，完成後回到這裡按下「我已完成驗證」。</p>
+    <p class="hint">沒收到信？請檢查垃圾郵件匣，或重新寄送。驗證是為了確認每位使用者都是政大成員，降低假帳號與騷擾的風險。</p>
+    <button class="btn primary block" data-action="check-verified">我已完成驗證</button>
+    <p class="center sheet-links"><button class="link-btn" data-action="resend-verify">重新寄送驗證信</button><span>・</span><button class="link-btn" data-action="logout">改用其他帳號</button></p>`, true);
 }
 
 const viewLoading = (msg = '資料載入中…') => `<div class="loading-screen"><div class="spinner"></div><p class="muted">${esc(msg)}</p></div>`;
@@ -843,12 +878,12 @@ function viewSettings(me) {
       ${blocked.length ? `<ul class="list">${blocked.map(u => `<li class="list-item">${avatar(u, 'sm')}<div class="grow"><strong>${esc(u.name)}</strong></div>
         <button class="btn ghost sm" data-action="unblock" data-id="${u.id}">解除封鎖</button></li>`).join('')}</ul>` : '<p class="empty">目前沒有封鎖任何人。</p>'}
       <h2>變更密碼</h2>
-      <form data-form="password" novalidate>
+      ${Store.isGoogleUser ? '<p class="hint">你使用政大 Google 帳號登入，密碼由學校 Google 帳號管理，不需要在這裡設定。</p>' : `      <form data-form="password" novalidate>
         <label class="field"><span>目前密碼</span><input type="password" name="current" autocomplete="current-password"></label>
         <label class="field"><span>新密碼（至少 6 碼）</span><input type="password" name="next" autocomplete="new-password"></label>
         <label class="field"><span>確認新密碼</span><input type="password" name="next2" autocomplete="new-password"></label>
         <button class="btn ghost" type="submit">更新密碼</button>
-      </form>
+      </form>`}
     </section>
   </div>`;
 }
@@ -909,6 +944,7 @@ function viewAdmin(me, tab = 'reports') {
  * 路由
  * ========================================================== */
 let lastPhase = null;
+let rememberedUid = null;
 function router() {
   closeModal(false);
   userEditing = false;
@@ -927,6 +963,10 @@ function router() {
     appEl.innerHTML = (authViews[name] || viewLogin)();
     if (!authViews[name] && name !== 'login') location.replace('#/login');
     return;
+  }
+  if (rememberedUid !== me.id) {
+    rememberedUid = me.id;
+    SavedAccounts.add({ email: me.email, name: me.name, google: Store.isGoogleUser });
   }
   if (name === 'login' || name === 'register' || name === 'forgot' || name === '') {
     location.replace(me.role === 'admin' ? '#/admin' : '#/home');
@@ -1098,6 +1138,27 @@ const actions = {
 
   logout() {
     run(() => Store.logout(), '已登出').then(() => { location.hash = '#/login'; });
+  },
+  'google-login'(el) {
+    el.disabled = true;
+    run(() => Store.loginWithGoogle()).finally(() => { if (el.isConnected) el.disabled = false; });
+  },
+  'saved-login'(el) {
+    const email = el.dataset.email;
+    if (el.dataset.google) {
+      run(() => Store.loginWithGoogle(email));
+      return;
+    }
+    const f = document.querySelector('form[data-form="login"]');
+    f.email.value = email;
+    f.password.value = '';
+    f.password.focus();
+    f.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  },
+  'saved-remove'(el) {
+    SavedAccounts.remove(el.dataset.email);
+    el.closest('li').remove();
+    if (!document.querySelector('.saved-accounts li')) document.querySelector('.saved-accounts')?.remove();
   },
   'resend-verify'() {
     run(() => Store.resendVerification(), '驗證信已重新寄出');
