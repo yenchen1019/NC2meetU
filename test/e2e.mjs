@@ -156,6 +156,14 @@ await step('搜尋到母語韓文的金敏俊，契合度排序第一', async ()
   assert(first.includes('金敏俊'), `第一位是 ${first}`);
   await A.screenshot({ path: join(SHOTS, '02-search.png') });
 });
+await step('搜尋按鈕可用；關鍵字可找到語言條件不符的同學', async () => {
+  await A.fill('form[data-form=search] [name=keyword]', '陳怡君');
+  await A.click('form[data-form=search] button[type=submit]');
+  await A.waitForSelector('text=其他符合「陳怡君」的同學');
+  await A.waitForSelector('.cand h3:has-text("陳怡君")');
+  await A.click('[data-action=reset-search]');
+  await A.waitForSelector('.cand h3:has-text("金敏俊")');
+});
 await step('未配對前看不到對方聯絡方式', async () => {
   await A.goto(`${BASE}#/user/u_minjun`);
   await A.waitForSelector('.profile-hero');

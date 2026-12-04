@@ -516,10 +516,7 @@ function runSearch(me) {
       if (s.goals.length && !s.goals.some(g => o.goals.includes(g))) return false;
       if (s.modes.length && !s.modes.some(x => o.modes.includes(x))) return false;
       if (s.overlap && !m.common.length) return false;
-      if (s.keyword) {
-        const text = `${o.name} ${o.privacy.showBio ? o.bio : ''} ${o.privacy.showDepartment ? o.department : ''}`.toLowerCase();
-        if (!text.includes(s.keyword)) return false;
-      }
+      if (s.keyword && !keywordMatch(o, s.keyword)) return false;
       return true;
     })
     .sort((a, b) => (s.sort === 'slots' ? b.m.common.length - a.m.common.length : 0) || b.m.score - a.m.score);
@@ -551,11 +548,29 @@ function candidateCard(me, o, m) {
   </article>`;
 }
 
+function keywordMatch(o, kw) {
+  const text = `${o.name} ${o.privacy.showBio ? o.bio : ''} ${o.privacy.showDepartment ? o.department : ''}`.toLowerCase();
+  return text.includes(kw);
+}
+
 function searchResultsHtml(me) {
+  const s = searchState;
   const results = runSearch(me);
-  if (!results.length) return '<div class="card empty">沒有符合條件的學伴，試著放寬篩選條件（例如程度範圍、學習目標或時段）。</div>';
-  return `<p class="muted result-count">共找到 <b>${results.length}</b> 位候選人</p>
-    <div class="cand-grid">${results.map(({ o, m }) => candidateCard(me, o, m)).join('')}</div>`;
+  // 有輸入關鍵字時，另外列出名字／系所符合、但不符合語言條件的同學（例如想直接找認識的人）
+  const shown = new Set(results.map(r => r.o.id));
+  const others = s.keyword
+    ? db().users.filter(o => isVisibleCandidate(me, o) && !shown.has(o.id) && keywordMatch(o, s.keyword))
+      .map(o => ({ o, m: computeMatch(me, o, s.mode, s.target) }))
+    : [];
+  let html = results.length
+    ? `<p class="muted result-count">共找到 <b>${results.length}</b> 位符合條件的候選人</p>
+      <div class="cand-grid">${results.map(({ o, m }) => candidateCard(me, o, m)).join('')}</div>`
+    : `<div class="card empty">沒有符合語言條件${s.keyword ? `且符合「${esc(s.keyword)}」` : ''}的學伴，試著放寬篩選條件（例如目標語言、程度範圍或學習目標）。</div>`;
+  if (others.length) {
+    html += `<h2 class="sec-title">🔎 其他符合「${esc(s.keyword)}」的同學 <small class="muted">（語言條件不完全符合）</small></h2>
+      <div class="cand-grid">${others.map(({ o, m }) => candidateCard(me, o, m)).join('')}</div>`;
+  }
+  return html;
 }
 
 function viewSearch(me) {
@@ -569,7 +584,7 @@ function viewSearch(me) {
 
   return pageHead('搜尋學伴', '依目標語言、母語、程度、學習目標、交流方式與可交流時段篩選候選人')
     + `<div class="search-layout">
-    <form class="card filters" data-form="search" onsubmit="return false">
+    <form class="card filters" data-form="search">
       <div class="seg">
         <label><input type="radio" name="mode" value="exchange" ${s.mode === 'exchange' ? 'checked' : ''}><span>🔁 語言交換<small>對方母語是我想學的</small></span></label>
         <label><input type="radio" name="mode" value="peer" ${s.mode === 'peer' ? 'checked' : ''}><span>👥 共同學習<small>對方也在學同一語言</small></span></label>
@@ -587,10 +602,12 @@ function viewSearch(me) {
       <div class="field"><span>學習目標（符合任一）</span>${checkChips('goals', C.GOALS, s.goals)}</div>
       <div class="field"><span>交流方式（符合任一）</span>${checkChips('modes', C.MODES, s.modes)}</div>
       <label class="check"><input type="checkbox" name="overlap" ${s.overlap ? 'checked' : ''}> 只顯示與我有共同可交流時段的人</label>
-      <label class="field"><span>關鍵字</span><input name="keyword" value="${esc(s.keyword)}" placeholder="姓名、系所或自我介紹"></label>
+      <label class="field"><span>關鍵字</span><input name="keyword" value="${esc(s.keyword)}" placeholder="姓名、系所或自我介紹（可直接找同學）"></label>
       <label class="field"><span>排序</span><select name="sort">
         <option value="score" ${s.sort === 'score' ? 'selected' : ''}>契合度高到低</option>
         <option value="slots" ${s.sort === 'slots' ? 'selected' : ''}>共同時段多到少</option></select></label>
+      <button type="submit" class="btn primary block">🔍 搜尋</button>
+      <p class="hint center">調整條件時結果也會自動更新</p>
       <button type="button" class="btn ghost block" data-action="reset-search">清除篩選</button>
     </form>
     <section id="search-results">${searchResultsHtml(me)}</section>
@@ -1010,6 +1027,14 @@ function refresh() {
  * 表單處理
  * ========================================================== */
 const forms = {
+  search(f) {
+    readSearchForm(f);
+    const me = currentUser();
+    if (!me) return;
+    document.getElementById('search-results').innerHTML = searchResultsHtml(me);
+    if (window.innerWidth < 900) document.getElementById('search-results').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  },
+
   login(f, fd) {
     const email = String(fd.get('email') || '').trim().toLowerCase();
     const pw = String(fd.get('password') || '');
