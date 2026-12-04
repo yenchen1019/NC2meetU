@@ -34,7 +34,8 @@ if (window.USE_FIREBASE_EMULATOR) {
   connectFirestoreEmulator(fs, '127.0.0.1', 8080);
 }
 
-const NCCU = /^[^\s@]+@nccu\.edu\.tw$/i;
+// 政大信箱：學號@nccu.edu.tw 或政大 Google 帳號 學號@g.nccu.edu.tw
+const NCCU = /^[^\s@]+@(g\.)?nccu\.edu\.tw$/i;
 const pairId = (a, b) => (a < b ? `${a}_${b}` : `${b}_${a}`);
 const now = () => Date.now();
 
@@ -329,23 +330,23 @@ function cancelPendingOps(batch, aId, bId) {
 const actions = {
   /* ----- 帳號 ----- */
   register: (name, email, password) => wrap(async () => {
-    if (!NCCU.test(email)) throw Object.assign(new Error('請使用政大信箱（@nccu.edu.tw）註冊。'), { code: 'custom' });
+    if (!NCCU.test(email)) throw Object.assign(new Error('請使用政大信箱（@g.nccu.edu.tw 或 @nccu.edu.tw）註冊。'), { code: 'custom' });
     const cred = await createUserWithEmailAndPassword(auth, email, password);
     await updateProfile(cred.user, { displayName: name });
     await sendEmailVerification(cred.user);
   }),
   login: (email, password) => wrap(async () => {
-    if (!NCCU.test(email)) throw Object.assign(new Error('請使用政大信箱（@nccu.edu.tw）登入。'), { code: 'custom' });
+    if (!NCCU.test(email)) throw Object.assign(new Error('請使用政大信箱（@g.nccu.edu.tw 或 @nccu.edu.tw）登入。'), { code: 'custom' });
     await signInWithEmailAndPassword(auth, email, password);
   }),
   /** 政大 Google 帳號登入（第一次登入即自動註冊；Google 帳號已驗證，不需驗證信） */
   loginWithGoogle: hint => wrap(async () => {
     const provider = new GoogleAuthProvider();
-    provider.setCustomParameters({ hd: 'nccu.edu.tw', prompt: 'select_account', ...(hint ? { login_hint: hint } : {}) });
+    provider.setCustomParameters({ hd: 'g.nccu.edu.tw', prompt: 'select_account', ...(hint ? { login_hint: hint } : {}) });
     const cred = await signInWithPopup(auth, provider);
     if (!NCCU.test(cred.user.email || '')) {
       await signOut(auth);
-      throw Object.assign(new Error('請使用政大 Google 帳號（@nccu.edu.tw）登入。'), { code: 'custom' });
+      throw Object.assign(new Error('請使用政大 Google 帳號（@g.nccu.edu.tw）登入。'), { code: 'custom' });
     }
   }),
   logout: () => wrap(() => signOut(auth)),

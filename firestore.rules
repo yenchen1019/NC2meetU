@@ -2,7 +2,7 @@ rules_version = '2';
 
 // 政在找語伴 NC²meetU — Firestore 安全規則
 // 原則：
-//   1. 只有「已驗證的政大信箱」帳號能讀寫任何資料
+//   1. 只有「已驗證的政大信箱」帳號（@g.nccu.edu.tw 或 @nccu.edu.tw）能讀寫任何資料
 //   2. 聯絡方式只對配對成功、且未互相封鎖的語伴開放
 //   3. 一般使用者不能修改自己的角色（role）與帳號狀態（status）
 //   4. 檢舉內容只有管理者看得到
@@ -15,7 +15,7 @@ service cloud.firestore {
     function verified() {
       return signedIn()
         && request.auth.token.email_verified == true
-        && request.auth.token.email.matches('^[^@]+@nccu[.]edu[.]tw$');
+        && request.auth.token.email.matches('^[^@]+@(g[.])?nccu[.]edu[.]tw$');
     }
     function userDoc(id) { return get(/databases/$(database)/documents/users/$(id)).data; }
     function isAdmin() {

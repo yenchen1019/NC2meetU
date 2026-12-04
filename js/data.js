@@ -11,7 +11,8 @@ const C = {
   DAYS: ['週一', '週二', '週三', '週四', '週五', '週六', '週日'],
   SLOTS: ['09:00–11:00', '11:00–13:00', '13:00–15:00', '15:00–17:00', '17:00–19:00', '19:00–21:00'],
   REPORT_REASONS: ['騷擾或不當言論', '假帳號或冒用身分', '廣告或詐騙', '不當使用個人資訊', '多次爽約或惡意失聯', '其他'],
-  EMAIL_DOMAIN: '@nccu.edu.tw',
+  EMAIL_DOMAIN: '@g.nccu.edu.tw',
+  EMAIL_RE: /^[^\s@]+@(g\.)?nccu\.edu\.tw$/i, // 也接受 @nccu.edu.tw
 };
 
 const slotKey = (day, slot) => `${day}-${slot}`;

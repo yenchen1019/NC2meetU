@@ -298,19 +298,19 @@ await step('非政大 Google 帳號會被拒絕', async () => {
   await G.waitForSelector('[data-action=google-login]');
 });
 await step('政大 Google 帳號免驗證信直接進入系統，且只限政大網域', async () => {
-  await G.evaluate(() => { window.__fakeGoogle = { email: '114306064@nccu.edu.tw', name: '陳同學' }; });
+  await G.evaluate(() => { window.__fakeGoogle = { email: '114306064@g.nccu.edu.tw', name: '陳同學' }; });
   await G.click('[data-action=google-login]');
   await G.waitForSelector('.sidebar', { timeout: 5000 });
-  assert((await G.evaluate(() => window.__lastGoogleParams.hd)) === 'nccu.edu.tw', '沒有限制網域');
+  assert((await G.evaluate(() => window.__lastGoogleParams.hd)) === 'g.nccu.edu.tw', '沒有限制網域');
   await G.goto(`${BASE}#/settings`);
   await G.waitForSelector('text=不需要在這裡設定');
 });
 await step('點選曾經登入的 Google 帳號可直接再登入', async () => {
   await G.click('[data-action=logout]');
   await G.waitForSelector('.saved-acc');
-  await G.locator('.saved-acc:has-text("114306064@nccu.edu.tw")').click();
+  await G.locator('.saved-acc:has-text("114306064@g.nccu.edu.tw")').click();
   await G.waitForSelector('.sidebar', { timeout: 5000 });
-  assert((await G.evaluate(() => window.__lastGoogleParams.login_hint)) === '114306064@nccu.edu.tw', '沒有帶入帳號提示');
+  assert((await G.evaluate(() => window.__lastGoogleParams.login_hint)) === '114306064@g.nccu.edu.tw', '沒有帶入帳號提示');
 });
 await step('點選曾經登入的信箱帳號會帶入信箱；可從裝置移除', async () => {
   await G.click('[data-action=logout]');
