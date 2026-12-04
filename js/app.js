@@ -1350,7 +1350,8 @@ function tryRender() {
 function scheduleRender() {
   if (renderQueued) return;
   renderQueued = true;
-  requestAnimationFrame(() => { renderQueued = false; tryRender(); });
+  // 用 setTimeout 而非 requestAnimationFrame：分頁在背景時 rAF 會暫停，畫面會卡在載入中
+  setTimeout(() => { renderQueued = false; tryRender(); }, 16);
 }
 setInterval(() => { if (needsRender) tryRender(); }, 1000);
 
