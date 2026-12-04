@@ -1,0 +1,1303 @@
+'use strict';
+
+/* ==========================================================
+ * 基本工具
+ * ========================================================== */
+const appEl = document.getElementById('app');
+const db = () => Store.db;
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const byId = id => db().users.find(u => u.id === id);
+const levelName = n => C.LEVELS[n] || '';
+const intersect = (a, b) => a.filter(x => b.includes(x));
+
+function fmtTime(ts) {
+  const d = new Date(ts);
+  return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+function fmtDateLabel(str) {
+  const [y, m, d] = str.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  return `${m}/${String(d).padStart(2, '0')}（${C.DAYS[(dt.getDay() + 6) % 7]}）`;
+}
+
+/** 目前登入者；若帳號已被停權則自動登出 */
+function currentUser() {
+  const id = Store.session.get();
+  const u = id && byId(id);
+  if (u && u.status === 'active') return u;
+  if (u && u.status === 'suspended') {
+    Store.session.clear();
+    setTimeout(() => toast('此帳號已被平台停權，如有疑問請聯絡管理者。', 'error'), 0);
+  }
+  return null;
+}
+
+/* ==========================================================
+ * 商業邏輯：關係、封鎖、媒合
+ * ========================================================== */
+const isBlockedEither = (a, b) => a.blocked.includes(b.id) || b.blocked.includes(a.id);
+
+/** 兩人之間目前有效的邀請關係 */
+function relation(me, other) {
+  const invs = db().invitations
+    .filter(i => (i.fromId === me.id && i.toId === other.id) || (i.fromId === other.id && i.toId === me.id))
+    .sort((a, b) => b.createdAt - a.createdAt);
+  const accepted = invs.find(i => i.status === 'accepted');
+  if (accepted) return { state: 'partner', inv: accepted };
+  const pending = invs.find(i => i.status === 'pending');
+  if (pending) return { state: pending.fromId === me.id ? 'sent' : 'received', inv: pending };
+  return { state: 'none', inv: null };
+}
+
+function partnersOf(me) {
+  return db().invitations
+    .filter(i => i.status === 'accepted' && (i.fromId === me.id || i.toId === me.id))
+    .map(i => byId(i.fromId === me.id ? i.toId : i.fromId))
+    .filter(u => u && u.status === 'active' && !isBlockedEither(me, u));
+}
+
+const isPartner = (me, o) => relation(me, o).state === 'partner';
+
+function isVisibleCandidate(me, o) {
+  return o.id !== me.id && o.role === 'user' && o.status === 'active'
+    && o.privacy.searchable && !isBlockedEither(me, o);
+}
+
+/** 對方的可交流時段是否可被我看到 */
+const canSeeAvailability = (me, o) => o.privacy.showAvailability || isPartner(me, o);
+
+/**
+ * 計算媒合分數與符合條件
+ * mode = 'exchange'（語言交換：對方母語是我想學的）或 'peer'（共同學習：對方也在學同一語言）
+ */
+function computeMatch(me, o, mode = 'exchange', target = '') {
+  const reasons = [];
+  let score = 0;
+  const myLangs = me.learning.map(x => x.lang);
+
+  if (mode === 'exchange') {
+    const teach = o.native.filter(l => (target ? l === target : myLangs.includes(l)));
+    if (teach.length) { score += 40; reasons.push(`母語是你想學的${teach.join('、')}`); }
+    const learnMine = o.learning.filter(x => me.native.includes(x.lang));
+    if (learnMine.length) {
+      score += 25;
+      reasons.push(`正在學你的母語（${learnMine.map(x => `${x.lang}・${levelName(x.level)}`).join('、')}）`);
+    }
+  } else {
+    const shared = o.learning.filter(x => (target ? x.lang === target : myLangs.includes(x.lang)));
+    if (shared.length) {
+      score += 40;
+      reasons.push(`同樣在學${shared.map(x => `${x.lang}（${levelName(x.level)}）`).join('、')}`);
+      const close = shared.some(x => {
+        const mine = me.learning.find(y => y.lang === x.lang);
+        return mine && Math.abs(mine.level - x.level) <= 1;
+      });
+      if (close) { score += 20; reasons.push('語言程度相近'); }
+    }
+    if (intersect(o.native, me.native).length) { score += 5; reasons.push('母語相同，溝通無障礙'); }
+  }
+
+  const goals = intersect(o.goals, me.goals);
+  if (goals.length) { score += Math.min(15, goals.length * 5); reasons.push(`共同目標：${goals.join('、')}`); }
+
+  const modes = intersect(o.modes, me.modes);
+  if (modes.length) { score += 10; reasons.push(`交流方式：${modes.join('、')}`); }
+
+  const common = canSeeAvailability(me, o) ? sortSlots(intersect(o.availability, me.availability)) : [];
+  if (common.length) { score += Math.min(10, common.length * 3); reasons.push(`${common.length} 個共同可交流時段`); }
+
+  return { score: Math.min(100, score), reasons, common };
+}
+
+function profileCompleteness(u) {
+  const checks = [
+    ['母語', u.native.length > 0],
+    ['學習語言與程度', u.learning.length > 0],
+    ['學習目標', u.goals.length > 0],
+    ['交流方式', u.modes.length > 0],
+    ['可交流時段', u.availability.length > 0],
+    ['自我介紹', u.bio.trim().length > 0],
+  ];
+  const done = checks.filter(c => c[1]).length;
+  return { pct: Math.round((done / checks.length) * 100), missing: checks.filter(c => !c[1]).map(c => c[0]) };
+}
+
+function myMeetings(me) {
+  return db().meetings.filter(m => m.proposerId === me.id || m.partnerId === me.id);
+}
+const otherOf = (m, me) => byId(m.proposerId === me.id ? m.partnerId : m.proposerId);
+
+function upcomingMeetings(me) {
+  const today = todayStr();
+  return myMeetings(me)
+    .filter(m => m.status === 'confirmed' && m.date >= today)
+    .sort((a, b) => a.date.localeCompare(b.date) || parseSlot(a.slot)[1] - parseSlot(b.slot)[1]);
+}
+
+function badgeCounts(me) {
+  return {
+    inv: db().invitations.filter(i => i.toId === me.id && i.status === 'pending' && byId(i.fromId)?.status === 'active').length,
+    meet: myMeetings(me).filter(m => m.status === 'proposed' && m.partnerId === me.id).length,
+    reports: db().reports.filter(r => r.status === 'open').length,
+  };
+}
+
+/** 封鎖或停權時，清除雙方未完成的邀請與交流邀約 */
+function cancelPendingBetween(aId, bId) {
+  const now = Date.now();
+  db().invitations.forEach(i => {
+    if (i.status === 'pending' && ((i.fromId === aId && i.toId === bId) || (i.fromId === bId && i.toId === aId))) {
+      i.status = 'cancelled'; i.updatedAt = now;
+    }
+  });
+  db().meetings.forEach(m => {
+    if (m.status === 'proposed' && ((m.proposerId === aId && m.partnerId === bId) || (m.proposerId === bId && m.partnerId === aId))) {
+      m.status = 'cancelled'; m.updatedAt = now;
+    }
+  });
+}
+
+/* ==========================================================
+ * UI 小元件
+ * ========================================================== */
+const AVATAR_COLORS = ['#4c6ef5', '#12b886', '#f76707', '#ae3ec9', '#e64980', '#1c7ed6', '#2f9e44', '#f59f00', '#7048e8'];
+function avatar(u, size = '') {
+  let h = 0;
+  for (const ch of u.id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return `<span class="avatar ${size}" style="background:${AVATAR_COLORS[h % AVATAR_COLORS.length]}">${esc([...u.name][0] || '?')}</span>`;
+}
+const chip = (text, cls = '') => `<span class="chip ${cls}">${esc(text)}</span>`;
+const chips = (arr, cls = '') => (arr.length ? arr.map(t => chip(t, cls)).join('') : '<span class="muted">未填寫</span>');
+const learnChips = u => (u.learning.length
+  ? u.learning.map(x => chip(`${x.lang}・${levelName(x.level)}`, 'chip-learn')).join('')
+  : '<span class="muted">未填寫</span>');
+
+const STATUS_TEXT = {
+  pending: ['待回覆', 'st-pending'], accepted: ['已配對', 'st-ok'], rejected: ['已婉拒', 'st-bad'], cancelled: ['已取消', 'st-muted'],
+  proposed: ['待確認', 'st-pending'], confirmed: ['已確認', 'st-ok'], declined: ['已婉拒', 'st-bad'],
+  open: ['待處理', 'st-pending'], resolved: ['已處理', 'st-ok'], dismissed: ['已駁回', 'st-muted'],
+  active: ['正常', 'st-ok'], suspended: ['停權中', 'st-bad'],
+};
+const statusChip = s => `<span class="status ${STATUS_TEXT[s]?.[1] || ''}">${STATUS_TEXT[s]?.[0] || esc(s)}</span>`;
+
+const langOptions = (selected, placeholder) =>
+  (placeholder !== undefined ? `<option value="">${esc(placeholder)}</option>` : '')
+  + C.LANGS.map(l => `<option value="${esc(l)}" ${l === selected ? 'selected' : ''}>${esc(l)}</option>`).join('');
+
+function checkChips(name, options, selected) {
+  return `<div class="check-chips">${options.map(o => `
+    <label class="check-chip"><input type="checkbox" name="${name}" value="${esc(o)}" ${selected.includes(o) ? 'checked' : ''}><span>${esc(o)}</span></label>`).join('')}</div>`;
+}
+
+function availTable(cellFn) {
+  let h = '<div class="avail-wrap"><table class="avail"><thead><tr><th class="corner">時段</th>'
+    + C.DAYS.map(d => `<th>${d.replace('週', '')}</th>`).join('') + '</tr></thead><tbody>';
+  C.SLOTS.forEach((label, s) => {
+    h += `<tr><th>${label}</th>`;
+    C.DAYS.forEach((_, d) => { h += `<td>${cellFn(slotKey(d, s))}</td>`; });
+    h += '</tr>';
+  });
+  return `${h}</tbody></table></div>`;
+}
+
+/** 唯讀時段表：可比較「我」與「對方」 */
+function availCompare(mine, theirs) {
+  return availTable(k => {
+    const a = mine.includes(k);
+    const b = theirs.includes(k);
+    const cls = a && b ? 'common' : b ? 'theirs' : a ? 'mine' : '';
+    return `<span class="cell ${cls}" title="${esc(slotLabel(k))}"></span>`;
+  }) + `<div class="legend"><span><i class="cell common"></i>共同時段</span><span><i class="cell theirs"></i>對方有空</span><span><i class="cell mine"></i>我有空</span></div>`;
+}
+
+function availEditor(selected) {
+  return availTable(k => `<label class="cell-edit" title="${esc(slotLabel(k))}"><input type="checkbox" name="availability" value="${k}" ${selected.includes(k) ? 'checked' : ''}><span></span></label>`);
+}
+
+/* ---------- Toast / Modal ---------- */
+function toast(msg, type = 'ok') {
+  let box = document.querySelector('.toasts');
+  if (!box) {
+    box = document.createElement('div');
+    box.className = 'toasts';
+    document.body.appendChild(box);
+  }
+  const t = document.createElement('div');
+  t.className = `toast ${type}`;
+  t.textContent = msg;
+  box.appendChild(t);
+  setTimeout(() => t.classList.add('hide'), 2800);
+  setTimeout(() => t.remove(), 3200);
+}
+
+let pendingConfirm = null;
+function openModal(title, body) {
+  closeModal();
+  const wrap = document.createElement('div');
+  wrap.className = 'modal-backdrop';
+  wrap.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+    <header><h3>${esc(title)}</h3><button class="icon-btn" data-action="close-modal" aria-label="關閉">×</button></header>
+    <div class="modal-body">${body}</div></div>`;
+  wrap.addEventListener('click', e => { if (e.target === wrap) closeModal(); });
+  document.body.appendChild(wrap);
+  wrap.querySelector('textarea, input, select')?.focus();
+}
+function closeModal() {
+  document.querySelector('.modal-backdrop')?.remove();
+}
+function confirmDialog(title, message, onOk, okText = '確定', danger = false) {
+  pendingConfirm = onOk;
+  openModal(title, `<p>${message}</p>
+    <div class="modal-actions"><button class="btn ghost" data-action="close-modal">取消</button>
+    <button class="btn ${danger ? 'danger' : 'primary'}" data-action="confirm-ok">${esc(okText)}</button></div>`);
+}
+
+function showFormError(form, msg) {
+  let el = form.querySelector('.form-error');
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'form-error';
+    form.prepend(el);
+  }
+  el.textContent = msg;
+  el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+
+/* ==========================================================
+ * 版面外框
+ * ========================================================== */
+function shell(me, active, content) {
+  const b = badgeCounts(me);
+  const nav = me.role === 'admin'
+    ? [['admin', '檢舉處理', '🛡️', b.reports], ['admin/accounts', '帳號管理', '👥', 0]]
+    : [['home', '首頁', '🏠', 0], ['search', '搜尋學伴', '🔍', 0], ['invitations', '邀請管理', '✉️', b.inv],
+      ['schedule', '交流安排', '📅', b.meet], ['profile', '我的語言檔案', '👤', 0], ['settings', '隱私與封鎖', '🔒', 0]];
+  return `<div class="layout">
+    <aside class="sidebar">
+      <a class="brand" href="#/${me.role === 'admin' ? 'admin' : 'home'}"><span class="brand-logo">語</span><span>政大語伴<small>LinguaMate</small></span></a>
+      <nav>${nav.map(([r, label, icon, n]) => `
+        <a href="#/${r}" class="${active === r ? 'active' : ''}"><span class="nav-icon">${icon}</span><span>${label}</span>${n ? `<span class="badge">${n}</span>` : ''}</a>`).join('')}
+      </nav>
+      <div class="sidebar-user">
+        ${avatar(me, 'sm')}<div><strong>${esc(me.name)}</strong><small>${esc(me.email)}</small></div>
+        <button class="icon-btn" data-action="logout" title="登出" aria-label="登出">⎋</button>
+      </div>
+    </aside>
+    <main class="main">${content}</main>
+  </div>`;
+}
+
+const pageHead = (title, sub = '', extra = '') =>
+  `<header class="page-head"><div><h1>${title}</h1>${sub ? `<p class="muted">${sub}</p>` : ''}</div>${extra}</header>`;
+
+/* ==========================================================
+ * 頁面：登入 / 註冊
+ * ========================================================== */
+function authSide() {
+  return `<aside class="auth-side">
+    <h2>找到真正適合你的語言學伴</h2>
+    <p>把分散在各平臺的徵語伴資訊集中起來，依語言、程度、學習目標與可交流時段媒合，從「找人」到「約好第一次交流」一次完成。</p>
+    <ul class="feature-list">
+      <li><b>🔍 集中搜尋</b><span>只顯示仍在使用平臺的政大同學，不再四處發文等回覆。</span></li>
+      <li><b>🎯 條件媒合</b><span>依母語、目標語言、程度、目標與交流方式計算契合度。</span></li>
+      <li><b>📅 時段協調</b><span>自動找出雙方共同空檔，提出並確認交流時間。</span></li>
+      <li><b>🔒 安全與隱私</b><span>聯絡方式僅在配對成功後揭露，並提供檢舉與封鎖機制。</span></li>
+    </ul>
+  </aside>`;
+}
+
+function viewLogin() {
+  const demos = [
+    ['王小明（中文母語・學日文/英文）', '111356001@nccu.edu.tw', 'demo123'],
+    ['佐藤 由紀（日文母語・學中文）', '113ex001@nccu.edu.tw', 'demo123'],
+    ['Emma Johnson（英文母語・學中文）', '113ex003@nccu.edu.tw', 'demo123'],
+    ['平台管理者', 'admin@nccu.edu.tw', 'admin123'],
+  ];
+  return `<div class="auth-wrap">
+    <section class="auth-card">
+      <div class="brand big"><span class="brand-logo">語</span><span>政大語伴<small>LinguaMate 語言學伴媒合平臺</small></span></div>
+      <h1>登入</h1>
+      <form data-form="login" novalidate>
+        <label class="field"><span>政大信箱</span><input type="email" name="email" autocomplete="username" placeholder="學號@nccu.edu.tw" required></label>
+        <label class="field"><span>密碼</span><input type="password" name="password" autocomplete="current-password" required></label>
+        <button class="btn primary block" type="submit">登入</button>
+      </form>
+      <p class="center">還沒有帳號？<a href="#/register">立即註冊</a></p>
+      <div class="demo-box">
+        <strong>示範帳號（點選自動填入）</strong>
+        ${demos.map(([label, email, pw]) => `<button class="demo-btn" data-action="fill-login" data-email="${email}" data-pw="${pw}">${esc(label)}<small>${email}</small></button>`).join('')}
+        <button class="link-btn" data-action="reset-data">重置所有示範資料</button>
+      </div>
+    </section>
+    ${authSide()}
+  </div>`;
+}
+
+function viewRegister() {
+  return `<div class="auth-wrap">
+    <section class="auth-card">
+      <div class="brand big"><span class="brand-logo">語</span><span>政大語伴<small>LinguaMate 語言學伴媒合平臺</small></span></div>
+      <h1>註冊帳號</h1>
+      <p class="muted">目前僅開放政治大學師生以 ${C.EMAIL_DOMAIN} 信箱註冊，以提升使用者可信度。</p>
+      <form data-form="register" novalidate>
+        <label class="field"><span>顯示名稱</span><input name="name" maxlength="30" required></label>
+        <label class="field"><span>政大信箱</span><input type="email" name="email" placeholder="學號${C.EMAIL_DOMAIN}" required></label>
+        <label class="field"><span>密碼（至少 6 碼）</span><input type="password" name="password" autocomplete="new-password" required></label>
+        <label class="field"><span>確認密碼</span><input type="password" name="password2" autocomplete="new-password" required></label>
+        <label class="check"><input type="checkbox" name="agree"> 我已了解：平臺不會在未經我同意下公開聯絡方式；違反社群規範的帳號可能被停權。</label>
+        <button class="btn primary block" type="submit">建立帳號</button>
+      </form>
+      <p class="center">已有帳號？<a href="#/login">返回登入</a></p>
+    </section>
+    ${authSide()}
+  </div>`;
+}
+
+/* ==========================================================
+ * 頁面：首頁
+ * ========================================================== */
+function viewHome(me) {
+  const b = badgeCounts(me);
+  const comp = profileCompleteness(me);
+  const partners = partnersOf(me);
+  const upcoming = upcomingMeetings(me);
+  const recs = db().users
+    .filter(o => isVisibleCandidate(me, o) && relation(me, o).state === 'none'
+      && o.native.some(l => me.learning.some(x => x.lang === l)))
+    .map(o => ({ o, m: computeMatch(me, o, 'exchange') }))
+    .sort((a, b2) => b2.m.score - a.m.score)
+    .slice(0, 3);
+
+  const notices = me.notices.map((n, i) => `
+    <div class="notice warn"><div><strong>⚠️ 平台通知</strong><p>${esc(n.text)}</p><small class="muted">${fmtTime(n.at)}</small></div>
+    <button class="icon-btn" data-action="notice-dismiss" data-idx="${i}" aria-label="關閉通知">×</button></div>`).join('');
+
+  return pageHead(`嗨，${esc(me.name)} 👋`, '今天也來練習語言吧！')
+    + notices
+    + (comp.pct < 100 ? `<div class="notice info"><div><strong>語言檔案完成度 ${comp.pct}%</strong>
+        <div class="progress"><span style="width:${comp.pct}%"></span></div>
+        <p class="muted">尚未填寫：${comp.missing.join('、')}。完整的檔案能讓媒合結果更準確。</p></div>
+        <a class="btn primary sm" href="#/profile">前往填寫</a></div>` : '')
+    + `<div class="stats">
+      <a class="stat" href="#/invitations"><span class="stat-num">${b.inv}</span><span>待回覆的邀請</span></a>
+      <a class="stat" href="#/schedule"><span class="stat-num">${b.meet}</span><span>待我確認的交流</span></a>
+      <a class="stat" href="#/schedule"><span class="stat-num">${partners.length}</span><span>已配對語伴</span></a>
+      <a class="stat" href="#/schedule"><span class="stat-num">${upcoming.length}</span><span>即將進行的交流</span></a>
+    </div>
+    <div class="grid-2">
+      <section class="card">
+        <div class="card-head"><h2>📅 即將進行的交流</h2><a href="#/schedule">全部</a></div>
+        ${upcoming.length ? `<ul class="list">${upcoming.slice(0, 4).map(m => {
+          const o = otherOf(m, me);
+          return `<li class="list-item">${avatar(o, 'sm')}<div class="grow"><strong>${esc(o.name)}</strong>
+            <small class="muted">${fmtDateLabel(m.date)} ${C.SLOTS[parseSlot(m.slot)[1]]}・${esc(m.mode)}</small></div></li>`;
+        }).join('')}</ul>` : '<p class="empty">目前沒有已確認的交流。找到語伴後即可在「交流安排」提出時間。</p>'}
+      </section>
+      <section class="card">
+        <div class="card-head"><h2>✨ 為你推薦</h2><a href="#/search">搜尋更多</a></div>
+        ${recs.length ? `<ul class="list">${recs.map(({ o, m }) => `
+          <li class="list-item">${avatar(o, 'sm')}<div class="grow"><a href="#/user/${o.id}"><strong>${esc(o.name)}</strong></a>
+            <small class="muted">${esc(m.reasons.slice(0, 2).join('・'))}</small></div><span class="score-pill">${m.score}%</span></li>`).join('')}</ul>`
+          : `<p class="empty">${me.learning.length ? '目前沒有新的推薦對象，試著調整搜尋條件看看。' : '請先在「我的語言檔案」設定想學的語言。'}</p>`}
+      </section>
+    </div>`;
+}
+
+/* ==========================================================
+ * 頁面：搜尋學伴
+ * ========================================================== */
+const searchState = { mode: 'exchange', target: '', native: '', mutual: false, levelMin: 1, levelMax: 5, goals: [], modes: [], overlap: false, keyword: '', sort: 'score' };
+
+function levelOf(me, o) {
+  const s = searchState;
+  if (s.mode === 'exchange') {
+    const lv = o.learning.filter(x => me.native.includes(x.lang)).map(x => x.level);
+    return lv.length ? Math.max(...lv) : 0;
+  }
+  const langs = s.target ? [s.target] : me.learning.map(x => x.lang);
+  const lv = o.learning.filter(x => langs.includes(x.lang)).map(x => x.level);
+  return lv.length ? Math.max(...lv) : 0;
+}
+
+function runSearch(me) {
+  const s = searchState;
+  const myLangs = me.learning.map(x => x.lang);
+  const [lo, hi] = [Math.min(s.levelMin, s.levelMax), Math.max(s.levelMin, s.levelMax)];
+  const levelActive = lo > 1 || hi < 5;
+
+  return db().users
+    .filter(o => isVisibleCandidate(me, o))
+    .map(o => ({ o, m: computeMatch(me, o, s.mode, s.target) }))
+    .filter(({ o, m }) => {
+      if (s.mode === 'exchange') {
+        if (!o.native.some(l => (s.target ? l === s.target : myLangs.includes(l)))) return false;
+        if (s.mutual && !o.learning.some(x => me.native.includes(x.lang))) return false;
+      } else {
+        if (!o.learning.some(x => (s.target ? x.lang === s.target : myLangs.includes(x.lang)))) return false;
+        if (s.native && !o.native.includes(s.native)) return false;
+      }
+      if (levelActive) {
+        const lv = levelOf(me, o);
+        if (lv < lo || lv > hi) return false;
+      }
+      if (s.goals.length && !s.goals.some(g => o.goals.includes(g))) return false;
+      if (s.modes.length && !s.modes.some(x => o.modes.includes(x))) return false;
+      if (s.overlap && !m.common.length) return false;
+      if (s.keyword) {
+        const text = `${o.name} ${o.privacy.showBio ? o.bio : ''} ${o.privacy.showDepartment ? o.department : ''}`.toLowerCase();
+        if (!text.includes(s.keyword)) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => (s.sort === 'slots' ? b.m.common.length - a.m.common.length : 0) || b.m.score - a.m.score);
+}
+
+function relationButton(me, o) {
+  const r = relation(me, o);
+  if (r.state === 'partner') return '<a class="btn soft sm" href="#/schedule">📅 安排交流</a>';
+  if (r.state === 'sent') return '<button class="btn sm" disabled>已送出邀請</button>';
+  if (r.state === 'received') return '<a class="btn soft sm" href="#/invitations">回覆對方邀請</a>';
+  return `<button class="btn primary sm" data-action="open-invite" data-id="${o.id}">送出學伴邀請</button>`;
+}
+
+function candidateCard(me, o, m) {
+  return `<article class="card cand">
+    <div class="cand-head">${avatar(o)}
+      <div class="grow"><h3><a href="#/user/${o.id}">${esc(o.name)}</a></h3>
+        <small class="muted">${o.privacy.showDepartment ? esc(o.department) : '系所未公開'}</small></div>
+      <div class="score" title="媒合契合度"><b>${m.score}</b><small>%</small></div>
+    </div>
+    <dl class="cand-info">
+      <dt>母語</dt><dd>${chips(o.native, 'chip-native')}</dd>
+      <dt>學習中</dt><dd>${learnChips(o)}</dd>
+      <dt>目標</dt><dd>${chips(o.goals)}</dd>
+      <dt>方式</dt><dd>${chips(o.modes)}</dd>
+    </dl>
+    ${m.reasons.length ? `<ul class="reasons">${m.reasons.map(r => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}
+    <div class="cand-actions"><a class="btn ghost sm" href="#/user/${o.id}">查看資料</a>${relationButton(me, o)}</div>
+  </article>`;
+}
+
+function searchResultsHtml(me) {
+  const results = runSearch(me);
+  if (!results.length) return '<div class="card empty">沒有符合條件的學伴，試著放寬篩選條件（例如程度範圍、學習目標或時段）。</div>';
+  return `<p class="muted result-count">共找到 <b>${results.length}</b> 位候選人</p>
+    <div class="cand-grid">${results.map(({ o, m }) => candidateCard(me, o, m)).join('')}</div>`;
+}
+
+function viewSearch(me) {
+  if (!me.learning.length || !me.native.length) {
+    return pageHead('搜尋學伴') + `<div class="card empty">請先到 <a href="#/profile">我的語言檔案</a> 設定母語與想學習的語言，系統才能為你媒合。</div>`;
+  }
+  const s = searchState;
+  if (s.target && !C.LANGS.includes(s.target)) s.target = '';
+  const levelLabel = s.mode === 'exchange' ? `對方的${me.native.join('/')}程度` : `對方的${s.target || '目標語言'}程度`;
+  const lvOpts = sel => C.LEVELS.slice(1).map((n, i) => `<option value="${i + 1}" ${sel === i + 1 ? 'selected' : ''}>${n}</option>`).join('');
+
+  return pageHead('搜尋學伴', '依目標語言、母語、程度、學習目標、交流方式與可交流時段篩選候選人')
+    + `<div class="search-layout">
+    <form class="card filters" data-form="search" onsubmit="return false">
+      <div class="seg">
+        <label><input type="radio" name="mode" value="exchange" ${s.mode === 'exchange' ? 'checked' : ''}><span>🔁 語言交換<small>對方母語是我想學的</small></span></label>
+        <label><input type="radio" name="mode" value="peer" ${s.mode === 'peer' ? 'checked' : ''}><span>👥 共同學習<small>對方也在學同一語言</small></span></label>
+      </div>
+      <label class="field"><span>目標語言</span>
+        <select name="target"><option value="">我所有的學習語言</option>
+        ${me.learning.map(x => `<option value="${esc(x.lang)}" ${s.target === x.lang ? 'selected' : ''}>${esc(x.lang)}</option>`).join('')}
+        ${C.LANGS.filter(l => !me.learning.some(x => x.lang === l) && !me.native.includes(l)).map(l => `<option value="${esc(l)}" ${s.target === l ? 'selected' : ''}>${esc(l)}（不在我的檔案中）</option>`).join('')}
+        </select></label>
+      ${s.mode === 'peer'
+        ? `<label class="field"><span>對方母語</span><select name="native">${langOptions(s.native, '不限')}</select></label>`
+        : `<label class="check"><input type="checkbox" name="mutual" ${s.mutual ? 'checked' : ''}> 只顯示也想學我母語（${esc(me.native.join('/'))}）的人</label>`}
+      <div class="field"><span>${esc(levelLabel)}</span>
+        <div class="range-row"><select name="levelMin" aria-label="最低程度">${lvOpts(s.levelMin)}</select><span>至</span><select name="levelMax" aria-label="最高程度">${lvOpts(s.levelMax)}</select></div></div>
+      <div class="field"><span>學習目標（符合任一）</span>${checkChips('goals', C.GOALS, s.goals)}</div>
+      <div class="field"><span>交流方式（符合任一）</span>${checkChips('modes', C.MODES, s.modes)}</div>
+      <label class="check"><input type="checkbox" name="overlap" ${s.overlap ? 'checked' : ''}> 只顯示與我有共同可交流時段的人</label>
+      <label class="field"><span>關鍵字</span><input name="keyword" value="${esc(s.keyword)}" placeholder="姓名、系所或自我介紹"></label>
+      <label class="field"><span>排序</span><select name="sort">
+        <option value="score" ${s.sort === 'score' ? 'selected' : ''}>契合度高到低</option>
+        <option value="slots" ${s.sort === 'slots' ? 'selected' : ''}>共同時段多到少</option></select></label>
+      <button type="button" class="btn ghost block" data-action="reset-search">清除篩選</button>
+    </form>
+    <section id="search-results">${searchResultsHtml(me)}</section>
+  </div>`;
+}
+
+function readSearchForm(form) {
+  const fd = new FormData(form);
+  Object.assign(searchState, {
+    mode: fd.get('mode') || 'exchange',
+    target: fd.get('target') || '',
+    native: fd.get('native') || '',
+    mutual: fd.has('mutual'),
+    levelMin: Number(fd.get('levelMin')) || 1,
+    levelMax: Number(fd.get('levelMax')) || 5,
+    goals: fd.getAll('goals'),
+    modes: fd.getAll('modes'),
+    overlap: fd.has('overlap'),
+    keyword: String(fd.get('keyword') || '').trim().toLowerCase(),
+    sort: fd.get('sort') || 'score',
+  });
+}
+
+/* ==========================================================
+ * 頁面：查看使用者資料
+ * ========================================================== */
+function viewUser(me, id) {
+  const o = byId(id);
+  if (!o || o.role !== 'user' || o.id === me.id) {
+    return pageHead('找不到使用者') + '<div class="card empty">此使用者不存在。<a href="#/search">返回搜尋</a></div>';
+  }
+  if (me.blocked.includes(o.id)) {
+    return pageHead(esc(o.name)) + `<div class="card empty">你已封鎖此使用者。<button class="btn ghost sm" data-action="unblock" data-id="${o.id}">解除封鎖</button></div>`;
+  }
+  const rel = relation(me, o);
+  if (o.status !== 'active' || o.blocked.includes(me.id) || (!o.privacy.searchable && rel.state === 'none')) {
+    return pageHead('無法查看') + '<div class="card empty">此使用者目前無法查看。<a href="#/search">返回搜尋</a></div>';
+  }
+  const partner = rel.state === 'partner';
+  const m = computeMatch(me, o, 'exchange');
+  const showAvail = canSeeAvailability(me, o);
+
+  return `<button class="back link-btn" data-action="back">← 返回</button>`
+    + `<section class="card profile-hero">
+      ${avatar(o, 'lg')}
+      <div class="grow">
+        <h1>${esc(o.name)} ${partner ? '<span class="status st-ok">我的語伴</span>' : ''}</h1>
+        <p class="muted">${o.privacy.showDepartment ? esc(o.department) : '系所未公開'}・加入於 ${new Date(o.createdAt).toLocaleDateString('zh-TW')}</p>
+        <div class="hero-actions">${relationButton(me, o)}
+          <button class="btn ghost sm" data-action="open-report" data-id="${o.id}">🚩 檢舉</button>
+          <button class="btn ghost sm" data-action="block" data-id="${o.id}">⛔ 封鎖</button></div>
+      </div>
+      <div class="score big" title="以語言交換模式計算的契合度"><b>${m.score}</b><small>%</small><em>契合度</em></div>
+    </section>
+    <div class="grid-2">
+      <section class="card">
+        <h2>語言背景</h2>
+        <dl class="cand-info">
+          <dt>母語</dt><dd>${chips(o.native, 'chip-native')}</dd>
+          <dt>學習中</dt><dd>${learnChips(o)}</dd>
+          <dt>學習目標</dt><dd>${chips(o.goals)}</dd>
+          <dt>交流方式</dt><dd>${chips(o.modes)}</dd>
+        </dl>
+        <h2>自我介紹</h2>
+        <p class="bio">${o.privacy.showBio ? (esc(o.bio) || '<span class="muted">尚未填寫</span>') : '<span class="muted">對方未公開自我介紹</span>'}</p>
+      </section>
+      <section class="card">
+        <h2>與你的契合條件</h2>
+        ${m.reasons.length ? `<ul class="reasons">${m.reasons.map(r => `<li>${esc(r)}</li>`).join('')}</ul>` : '<p class="muted">目前沒有明顯符合的條件。</p>'}
+        <h2>聯絡方式</h2>
+        ${partner ? `<p class="contact">📇 ${esc(o.contact) || '<span class="muted">對方尚未填寫</span>'}</p>`
+          : '<p class="muted">🔒 雙方配對成功後才會顯示聯絡方式。</p>'}
+      </section>
+    </div>
+    <section class="card">
+      <h2>可交流時段</h2>
+      ${showAvail ? availCompare(me.availability, o.availability) + (m.common.length ? `<p>共同時段：${m.common.map(k => chip(slotLabel(k), 'chip-ok')).join('')}</p>` : '<p class="muted">目前沒有共同時段。</p>')
+        : '<p class="muted">🔒 對方未公開可交流時段，配對成功後即可查看共同時段。</p>'}
+    </section>`;
+}
+
+/* ==========================================================
+ * 頁面：邀請管理
+ * ========================================================== */
+function viewInvitations(me, tab = 'received') {
+  const list = db().invitations
+    .filter(i => (tab === 'sent' ? i.fromId === me.id : i.toId === me.id))
+    .filter(i => byId(tab === 'sent' ? i.toId : i.fromId))
+    .sort((a, b) => (a.status === 'pending' ? 0 : 1) - (b.status === 'pending' ? 0 : 1) || b.createdAt - a.createdAt);
+  const b = badgeCounts(me);
+
+  const item = i => {
+    const o = byId(tab === 'sent' ? i.toId : i.fromId);
+    const hidden = o.status !== 'active' || isBlockedEither(me, o);
+    let actions = '';
+    if (i.status === 'pending' && !hidden) {
+      actions = tab === 'sent'
+        ? `<button class="btn ghost sm" data-action="inv-cancel" data-id="${i.id}">取消邀請</button>`
+        : `<button class="btn ghost sm" data-action="inv-reject" data-id="${i.id}">婉拒</button>
+           <button class="btn primary sm" data-action="inv-accept" data-id="${i.id}">接受邀請</button>`;
+    } else if (i.status === 'accepted' && !hidden) {
+      actions = '<a class="btn soft sm" href="#/schedule">📅 安排交流時間</a>';
+    }
+    return `<li class="card inv">
+      <div class="inv-head">${avatar(o, 'sm')}
+        <div class="grow">${hidden ? `<strong>${esc(o.name)}</strong>` : `<a href="#/user/${o.id}"><strong>${esc(o.name)}</strong></a>`}
+          <small class="muted">${tab === 'sent' ? '你送出' : '對方送出'}・${fmtTime(i.createdAt)}${i.updatedAt !== i.createdAt ? `・更新於 ${fmtTime(i.updatedAt)}` : ''}</small></div>
+        ${statusChip(i.status)}</div>
+      <p class="inv-msg">${esc(i.message)}</p>
+      ${i.reply ? `<p class="inv-reply"><b>回覆：</b>${esc(i.reply)}</p>` : ''}
+      ${hidden ? '<p class="muted small">此使用者目前無法互動（已封鎖或帳號停用）。</p>' : ''}
+      ${actions ? `<div class="inv-actions">${actions}</div>` : ''}
+    </li>`;
+  };
+
+  return pageHead('邀請管理', '查看學伴邀請的處理狀態，接受、婉拒或取消尚未完成的邀請')
+    + `<div class="tabs">
+      <a href="#/invitations" class="${tab !== 'sent' ? 'active' : ''}">收到的邀請${b.inv ? `<span class="badge">${b.inv}</span>` : ''}</a>
+      <a href="#/invitations/sent" class="${tab === 'sent' ? 'active' : ''}">送出的邀請</a></div>`
+    + (list.length ? `<ul class="inv-list">${list.map(item).join('')}</ul>`
+      : `<div class="card empty">${tab === 'sent' ? '你還沒有送出任何邀請，<a href="#/search">去搜尋學伴</a>。' : '目前沒有收到邀請。'}</div>`);
+}
+
+/* ==========================================================
+ * 頁面：交流安排
+ * ========================================================== */
+function meetingRow(me, m, actions = '') {
+  const o = otherOf(m, me);
+  return `<li class="card meet">
+    <div class="meet-date"><b>${fmtDateLabel(m.date)}</b><span>${C.SLOTS[parseSlot(m.slot)[1]]}</span></div>
+    <div class="grow"><div class="meet-who">${avatar(o, 'sm')}<a href="#/user/${o.id}"><strong>${esc(o.name)}</strong></a>${statusChip(m.status)}</div>
+      <small class="muted">${esc(m.mode)}${m.note ? `・${esc(m.note)}` : ''}・由${m.proposerId === me.id ? '你' : '對方'}提出</small></div>
+    ${actions ? `<div class="meet-actions">${actions}</div>` : ''}
+  </li>`;
+}
+
+function proposeForm(me, o) {
+  const common = sortSlots(intersect(me.availability, o.availability));
+  if (!common.length) {
+    return `<p class="muted">你們目前沒有共同的可交流時段。可以到 <a href="#/profile">我的語言檔案</a> 增加時段，或透過聯絡方式另外討論。</p>`;
+  }
+  const busy = new Set(db().meetings
+    .filter(m => ['proposed', 'confirmed'].includes(m.status)
+      && [m.proposerId, m.partnerId].some(x => x === me.id || x === o.id))
+    .map(m => `${m.slot}|${m.date}`));
+  const options = [];
+  common.forEach(k => {
+    const [d, s] = parseSlot(k);
+    nextDatesForDay(d, 3).forEach(date => {
+      if (!busy.has(`${k}|${date}`)) options.push({ value: `${k}|${date}`, date, label: `${fmtDateLabel(date)} ${C.SLOTS[s]}` });
+    });
+  });
+  options.sort((a, b) => a.date.localeCompare(b.date) || a.value.localeCompare(b.value));
+  if (!options.length) return '<p class="muted">近期的共同時段都已有安排，請等待既有安排結束或增加可交流時段。</p>';
+  const modes = intersect(me.modes, o.modes);
+  const modeOpts = (modes.length ? modes : C.MODES).map(x => `<option>${esc(x)}</option>`).join('');
+  return `<form class="propose" data-form="propose" data-partner="${o.id}">
+    <label class="field"><span>交流時間（僅列出共同時段）</span><select name="when" required>${options.map(x => `<option value="${x.value}">${x.label}</option>`).join('')}</select></label>
+    <label class="field"><span>交流方式</span><select name="mode">${modeOpts}</select></label>
+    <label class="field wide"><span>地點 / 會議連結 / 備註</span><input name="note" maxlength="100" placeholder="例如：達賢圖書館 1F、Google Meet 連結、想練習的主題"></label>
+    <button class="btn primary" type="submit">提出交流時間</button>
+  </form>`;
+}
+
+function viewSchedule(me) {
+  const mine = myMeetings(me).filter(m => otherOf(m, me));
+  const today = todayStr();
+  const toConfirm = mine.filter(m => m.status === 'proposed' && m.partnerId === me.id && m.date >= today);
+  const myProposals = mine.filter(m => m.status === 'proposed' && m.proposerId === me.id && m.date >= today);
+  const upcoming = upcomingMeetings(me);
+  const history = mine.filter(m => !(['proposed', 'confirmed'].includes(m.status) && m.date >= today))
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const partners = partnersOf(me);
+
+  return pageHead('交流安排', '查看與語伴的共同時段，提出並確認交流時間')
+    + (toConfirm.length ? `<section><h2 class="sec-title">⏳ 待我確認</h2><ul class="meet-list">${toConfirm.map(m => meetingRow(me, m,
+      `<button class="btn ghost sm" data-action="mt-decline" data-id="${m.id}">婉拒</button><button class="btn primary sm" data-action="mt-confirm" data-id="${m.id}">確認時間</button>`)).join('')}</ul></section>` : '')
+    + `<section><h2 class="sec-title">✅ 已確認的交流</h2>${upcoming.length
+      ? `<ul class="meet-list">${upcoming.map(m => meetingRow(me, m, `<button class="btn ghost sm" data-action="mt-cancel" data-id="${m.id}">取消</button>`)).join('')}</ul>`
+      : '<div class="card empty">尚無已確認的交流。</div>'}</section>`
+    + (myProposals.length ? `<section><h2 class="sec-title">📨 我提出、等待對方確認</h2><ul class="meet-list">${myProposals.map(m => meetingRow(me, m,
+      `<button class="btn ghost sm" data-action="mt-cancel" data-id="${m.id}">撤回</button>`)).join('')}</ul></section>` : '')
+    + `<section><h2 class="sec-title">🤝 我的語伴與共同時段</h2>
+      ${partners.length ? partners.map(o => {
+        const common = sortSlots(intersect(me.availability, o.availability));
+        return `<details class="card partner" ${partners.length === 1 ? 'open' : ''}>
+          <summary>${avatar(o, 'sm')}<div class="grow"><strong>${esc(o.name)}</strong>
+            <small class="muted">母語 ${esc(o.native.join('、'))}・${common.length} 個共同時段・聯絡方式：${esc(o.contact) || '未填寫'}</small></div><span class="chev">▾</span></summary>
+          <div class="partner-body">${availCompare(me.availability, o.availability)}${proposeForm(me, o)}</div>
+        </details>`;
+      }).join('') : '<div class="card empty">還沒有配對成功的語伴。<a href="#/search">去搜尋學伴</a>，對方接受邀請後就能在這裡安排交流。</div>'}
+    </section>`
+    + (history.length ? `<details class="card history"><summary>📁 歷史紀錄（${history.length}）</summary><ul class="meet-list">${history.map(m => meetingRow(me, m)).join('')}</ul></details>` : '');
+}
+
+/* ==========================================================
+ * 頁面：我的語言檔案
+ * ========================================================== */
+function learnRow(item = { lang: '', level: 1 }) {
+  return `<div class="learn-row">
+    <select name="learn-lang" aria-label="學習語言">${langOptions(item.lang, '選擇語言')}</select>
+    <select name="learn-level" aria-label="目前程度">${C.LEVELS.slice(1).map((n, i) => `<option value="${i + 1}" ${item.level === i + 1 ? 'selected' : ''}>${n}</option>`).join('')}</select>
+    <button type="button" class="icon-btn" data-action="remove-learn-row" aria-label="移除">×</button>
+  </div>`;
+}
+
+function viewProfile(me) {
+  return pageHead('我的語言檔案', '這些資料會用於搜尋與媒合；可在「隱私與封鎖」設定哪些資訊公開。',
+    `<a class="btn ghost sm" href="#/user-preview">👁️ 預覽公開檔案</a>`)
+    + `<form class="profile-form" data-form="profile" novalidate>
+    <section class="card">
+      <h2>基本資料</h2>
+      <div class="form-grid">
+        <label class="field"><span>顯示名稱 *</span><input name="name" value="${esc(me.name)}" maxlength="30" required></label>
+        <label class="field"><span>系所 / 年級</span><input name="department" value="${esc(me.department)}" maxlength="40" placeholder="例如：資訊管理學系 碩一"></label>
+        <label class="field wide"><span>自我介紹</span><textarea name="bio" rows="3" maxlength="300" placeholder="介紹你的興趣、學習動機與希望的交流方式">${esc(me.bio)}</textarea></label>
+        <label class="field wide"><span>聯絡方式（🔒 僅配對成功的語伴可見）</span><input name="contact" value="${esc(me.contact)}" maxlength="60" placeholder="例如：LINE ID、Instagram、Email"></label>
+      </div>
+    </section>
+    <section class="card">
+      <h2>語言背景</h2>
+      <div class="field"><span>母語 *（可複選）</span>${checkChips('native', C.LANGS, me.native)}</div>
+      <div class="field"><span>想學習的語言與目前程度 *</span>
+        <div id="learn-rows">${(me.learning.length ? me.learning : [undefined]).map(x => learnRow(x)).join('')}</div>
+        <button type="button" class="btn ghost sm" data-action="add-learn-row">＋ 新增語言</button>
+        <p class="hint">程度說明：入門＝會基本問候；初級＝簡單日常對話；中級＝可聊熟悉的話題；中高級＝可討論抽象議題；高級＝接近母語流利度。</p>
+      </div>
+    </section>
+    <section class="card">
+      <h2>學習目標與交流偏好</h2>
+      <div class="field"><span>學習目標 *</span>${checkChips('goals', C.GOALS, me.goals)}</div>
+      <div class="field"><span>偏好的交流方式 *</span>${checkChips('modes', C.MODES, me.modes)}</div>
+    </section>
+    <section class="card">
+      <div class="card-head"><h2>每週可交流時段</h2><button type="button" class="link-btn" data-action="clear-slots">清除全部</button></div>
+      <p class="hint">點選格子切換。系統會比對雙方時段，找出共同空檔。</p>
+      ${availEditor(me.availability)}
+    </section>
+    <div class="sticky-save"><button class="btn primary" type="submit">儲存語言檔案</button></div>
+  </form>`;
+}
+
+/** 以他人視角預覽自己的公開檔案 */
+function viewPreview(me) {
+  const p = me.privacy;
+  return `<a class="back" href="#/profile">← 返回編輯</a>`
+    + `<div class="notice info"><div>以下是<strong>尚未與你配對</strong>的使用者所看到的內容。</div></div>`
+    + `<section class="card profile-hero">${avatar(me, 'lg')}<div class="grow"><h1>${esc(me.name)}</h1>
+      <p class="muted">${p.showDepartment ? esc(me.department) || '未填寫' : '系所未公開'}</p>
+      ${p.searchable ? '' : '<p class="status st-bad">你目前設定為不出現在搜尋結果中</p>'}</div></section>
+    <div class="grid-2">
+      <section class="card"><h2>語言背景</h2><dl class="cand-info">
+        <dt>母語</dt><dd>${chips(me.native, 'chip-native')}</dd><dt>學習中</dt><dd>${learnChips(me)}</dd>
+        <dt>學習目標</dt><dd>${chips(me.goals)}</dd><dt>交流方式</dt><dd>${chips(me.modes)}</dd></dl>
+        <h2>自我介紹</h2><p class="bio">${p.showBio ? esc(me.bio) || '<span class="muted">尚未填寫</span>' : '<span class="muted">未公開</span>'}</p></section>
+      <section class="card"><h2>聯絡方式</h2><p class="muted">🔒 雙方配對成功後才會顯示聯絡方式。</p>
+        <h2>可交流時段</h2>${p.showAvailability ? availTable(k => `<span class="cell ${me.availability.includes(k) ? 'theirs' : ''}"></span>`) : '<p class="muted">🔒 未公開</p>'}</section>
+    </div>`;
+}
+
+/* ==========================================================
+ * 頁面：隱私與封鎖
+ * ========================================================== */
+function viewSettings(me) {
+  const p = me.privacy;
+  const toggle = (name, label, desc) => `<label class="toggle"><input type="checkbox" name="${name}" ${p[name] ? 'checked' : ''}>
+    <span class="switch"></span><span><b>${label}</b><small>${desc}</small></span></label>`;
+  const blocked = me.blocked.map(byId).filter(Boolean);
+  return pageHead('隱私與封鎖', '控制個人資訊的公開範圍，管理封鎖名單')
+    + `<div class="grid-2">
+    <section class="card">
+      <h2>個人資料隱私設定</h2>
+      <form data-form="privacy">
+        ${toggle('searchable', '出現在搜尋結果中', '關閉後其他人無法搜尋到你，但既有語伴不受影響。')}
+        ${toggle('showDepartment', '公開系所 / 年級', '關閉後只有你自己看得到。')}
+        ${toggle('showBio', '公開自我介紹', '')}
+        ${toggle('showAvailability', '公開可交流時段', '關閉後僅配對成功的語伴能看到你的時段。')}
+        <p class="hint">🔒 聯絡方式永遠只對配對成功的語伴顯示，不會公開給其他會員。</p>
+        <button class="btn primary" type="submit">儲存設定</button>
+      </form>
+    </section>
+    <section class="card">
+      <h2>封鎖名單</h2>
+      <p class="hint">被封鎖的使用者將無法搜尋到你、查看你的資料或送出邀請；雙方未完成的邀請會自動取消。</p>
+      ${blocked.length ? `<ul class="list">${blocked.map(u => `<li class="list-item">${avatar(u, 'sm')}<div class="grow"><strong>${esc(u.name)}</strong></div>
+        <button class="btn ghost sm" data-action="unblock" data-id="${u.id}">解除封鎖</button></li>`).join('')}</ul>` : '<p class="empty">目前沒有封鎖任何人。</p>'}
+      <h2>變更密碼</h2>
+      <form data-form="password" novalidate>
+        <label class="field"><span>目前密碼</span><input type="password" name="current" autocomplete="current-password"></label>
+        <label class="field"><span>新密碼（至少 6 碼）</span><input type="password" name="next" autocomplete="new-password"></label>
+        <label class="field"><span>確認新密碼</span><input type="password" name="next2" autocomplete="new-password"></label>
+        <button class="btn ghost" type="submit">更新密碼</button>
+      </form>
+    </section>
+  </div>`;
+}
+
+/* ==========================================================
+ * 頁面：平台管理者
+ * ========================================================== */
+function viewAdmin(me, tab = 'reports') {
+  const users = db().users.filter(u => u.role === 'user');
+  const reports = db().reports;
+  const open = reports.filter(r => r.status === 'open');
+  const stats = `<div class="stats">
+    <div class="stat"><span class="stat-num">${users.length}</span><span>使用者總數</span></div>
+    <div class="stat"><span class="stat-num">${open.length}</span><span>待處理檢舉</span></div>
+    <div class="stat"><span class="stat-num">${users.filter(u => u.status === 'suspended').length}</span><span>停權帳號</span></div>
+    <div class="stat"><span class="stat-num">${db().invitations.filter(i => i.status === 'accepted').length}</span><span>成功配對數</span></div>
+  </div>`;
+
+  if (tab === 'accounts') {
+    return pageHead('帳號管理', '查看使用者狀態與被檢舉次數，停權或恢復違規帳號') + stats
+      + `<section class="card table-card"><table class="table">
+        <thead><tr><th>使用者</th><th>信箱</th><th>母語 / 學習</th><th>被檢舉</th><th>狀態</th><th></th></tr></thead>
+        <tbody>${users.map(u => {
+          const n = reports.filter(r => r.targetId === u.id && r.status !== 'dismissed').length;
+          return `<tr><td><div class="cell-user">${avatar(u, 'sm')}${esc(u.name)}</div></td><td>${esc(u.email)}</td>
+            <td>${esc(u.native.join('、'))} → ${esc(u.learning.map(x => x.lang).join('、'))}</td>
+            <td>${n ? `<span class="status st-bad">${n} 次</span>` : '0'}</td><td>${statusChip(u.status)}</td>
+            <td><button class="btn ${u.status === 'active' ? 'danger' : 'ghost'} sm" data-action="acct-toggle" data-id="${u.id}">${u.status === 'active' ? '停權' : '恢復'}</button></td></tr>`;
+        }).join('')}</tbody></table></section>`;
+  }
+
+  const filter = tab === 'reports-all' ? reports : open;
+  const sorted = [...filter].sort((a, b) => b.createdAt - a.createdAt);
+  return pageHead('檢舉處理', '查看使用者檢舉紀錄，判斷並處理違規行為') + stats
+    + `<div class="tabs"><a href="#/admin" class="${tab !== 'reports-all' ? 'active' : ''}">待處理（${open.length}）</a>
+      <a href="#/admin/reports-all" class="${tab === 'reports-all' ? 'active' : ''}">全部紀錄（${reports.length}）</a></div>`
+    + (sorted.length ? `<ul class="inv-list">${sorted.map(r => {
+      const reporter = byId(r.reporterId);
+      const target = byId(r.targetId);
+      const prior = reports.filter(x => x.targetId === r.targetId && x.id !== r.id && x.status !== 'dismissed').length;
+      return `<li class="card inv">
+        <div class="inv-head">${avatar(target, 'sm')}<div class="grow"><strong>被檢舉：${esc(target.name)}</strong> ${statusChip(target.status)}
+          <small class="muted">檢舉人：${esc(reporter?.name || '已刪除')}・${fmtTime(r.createdAt)}${prior ? `・此帳號另有 ${prior} 筆檢舉` : ''}</small></div>${statusChip(r.status)}</div>
+        <p><span class="chip chip-bad">${esc(r.reason)}</span></p>
+        <p class="inv-msg">${esc(r.detail) || '<span class="muted">（未填寫說明）</span>'}</p>
+        <details class="target-detail"><summary>查看被檢舉者的公開資料</summary>
+          <p><b>系所：</b>${esc(target.department)}</p><p><b>自我介紹：</b>${esc(target.bio)}</p></details>
+        ${r.status === 'open' ? `<div class="inv-actions">
+          <button class="btn ghost sm" data-action="rp-handle" data-act="dismiss" data-id="${r.id}">駁回</button>
+          <button class="btn soft sm" data-action="rp-handle" data-act="warn" data-id="${r.id}">發出警告</button>
+          <button class="btn danger sm" data-action="rp-handle" data-act="suspend" data-id="${r.id}">停權帳號</button></div>`
+          : `<p class="muted small">處理結果：${esc(r.action)}・${fmtTime(r.handledAt)}</p>`}
+      </li>`;
+    }).join('')}</ul>` : '<div class="card empty">🎉 目前沒有待處理的檢舉。</div>');
+}
+
+/* ==========================================================
+ * 路由
+ * ========================================================== */
+function router() {
+  closeModal();
+  const [name = '', param] = location.hash.replace(/^#\/?/, '').split('/');
+  const me = currentUser();
+
+  if (!me) {
+    appEl.innerHTML = name === 'register' ? viewRegister() : viewLogin();
+    if (name !== 'register' && name !== 'login' && name !== '') location.replace('#/login');
+    return;
+  }
+  if (name === 'login' || name === 'register' || name === '') {
+    location.replace(me.role === 'admin' ? '#/admin' : '#/home');
+    return;
+  }
+
+  if (me.role === 'admin') {
+    if (name !== 'admin') { location.replace('#/admin'); return; }
+    const active = param === 'accounts' ? 'admin/accounts' : 'admin';
+    appEl.innerHTML = shell(me, active, viewAdmin(me, param));
+  } else {
+    const views = {
+      home: () => viewHome(me),
+      search: () => viewSearch(me),
+      user: () => viewUser(me, param),
+      'user-preview': () => viewPreview(me),
+      invitations: () => viewInvitations(me, param),
+      schedule: () => viewSchedule(me),
+      profile: () => viewProfile(me),
+      settings: () => viewSettings(me),
+    };
+    if (!views[name]) { location.replace('#/home'); return; }
+    const active = { user: 'search', 'user-preview': 'profile' }[name] || name;
+    appEl.innerHTML = shell(me, active, views[name]());
+  }
+}
+
+/** 資料變更後重新渲染目前頁面（保留捲動位置） */
+function refresh() {
+  const y = window.scrollY;
+  router();
+  window.scrollTo(0, y);
+}
+
+/* ==========================================================
+ * 表單處理
+ * ========================================================== */
+const forms = {
+  login(f, fd) {
+    const email = String(fd.get('email') || '').trim().toLowerCase();
+    const u = db().users.find(x => x.email.toLowerCase() === email);
+    if (!u || u.password !== fd.get('password')) return showFormError(f, '信箱或密碼錯誤。');
+    if (u.status === 'suspended') return showFormError(f, '此帳號已被平台停權，如有疑問請聯絡管理者。');
+    Store.session.set(u.id);
+    toast(`歡迎回來，${u.name}！`);
+    location.hash = u.role === 'admin' ? '#/admin' : '#/home';
+  },
+
+  register(f, fd) {
+    const name = String(fd.get('name') || '').trim();
+    const email = String(fd.get('email') || '').trim().toLowerCase();
+    const pw = String(fd.get('password') || '');
+    if (!name) return showFormError(f, '請輸入顯示名稱。');
+    if (!/^[^\s@]+@nccu\.edu\.tw$/.test(email)) return showFormError(f, `請使用政大信箱（${C.EMAIL_DOMAIN}）註冊。`);
+    if (db().users.some(u => u.email.toLowerCase() === email)) return showFormError(f, '此信箱已註冊過。');
+    if (pw.length < 6) return showFormError(f, '密碼至少需要 6 碼。');
+    if (pw !== fd.get('password2')) return showFormError(f, '兩次輸入的密碼不一致。');
+    if (!fd.has('agree')) return showFormError(f, '請勾選同意使用規範。');
+    const u = Store.makeUser({ id: Store.uid('u'), name, email, password: pw });
+    db().users.push(u);
+    Store.save();
+    Store.session.set(u.id);
+    toast('註冊成功！請先完成你的語言學習檔案。');
+    location.hash = '#/profile';
+  },
+
+  profile(f, fd) {
+    const me = currentUser();
+    const name = String(fd.get('name') || '').trim();
+    const native = fd.getAll('native');
+    const langs = fd.getAll('learn-lang');
+    const levels = fd.getAll('learn-level').map(Number);
+    const learning = langs.map((lang, i) => ({ lang, level: levels[i] })).filter(x => x.lang);
+    const goals = fd.getAll('goals');
+    const modes = fd.getAll('modes');
+
+    if (!name) return showFormError(f, '請輸入顯示名稱。');
+    if (!native.length) return showFormError(f, '請至少選擇一種母語。');
+    if (!learning.length) return showFormError(f, '請至少新增一種想學習的語言。');
+    if (new Set(learning.map(x => x.lang)).size !== learning.length) return showFormError(f, '學習語言不可重複。');
+    const clash = learning.find(x => native.includes(x.lang));
+    if (clash) return showFormError(f, `「${clash.lang}」已設為母語，不能同時設為學習語言。`);
+    if (!goals.length) return showFormError(f, '請至少選擇一個學習目標。');
+    if (!modes.length) return showFormError(f, '請至少選擇一種交流方式。');
+
+    Object.assign(me, {
+      name, native, learning, goals, modes,
+      department: String(fd.get('department') || '').trim(),
+      bio: String(fd.get('bio') || '').trim(),
+      contact: String(fd.get('contact') || '').trim(),
+      availability: sortSlots(fd.getAll('availability')),
+    });
+    Store.save();
+    toast('語言檔案已儲存');
+    refresh();
+  },
+
+  privacy(f, fd) {
+    const me = currentUser();
+    me.privacy = {
+      searchable: fd.has('searchable'),
+      showDepartment: fd.has('showDepartment'),
+      showBio: fd.has('showBio'),
+      showAvailability: fd.has('showAvailability'),
+    };
+    Store.save();
+    toast('隱私設定已更新');
+    refresh();
+  },
+
+  password(f, fd) {
+    const me = currentUser();
+    const next = String(fd.get('next') || '');
+    if (fd.get('current') !== me.password) return showFormError(f, '目前密碼不正確。');
+    if (next.length < 6) return showFormError(f, '新密碼至少需要 6 碼。');
+    if (next !== fd.get('next2')) return showFormError(f, '兩次輸入的新密碼不一致。');
+    me.password = next;
+    Store.save();
+    toast('密碼已更新');
+    refresh();
+  },
+
+  invite(f, fd) {
+    const me = currentUser();
+    const o = byId(f.dataset.to);
+    const message = String(fd.get('message') || '').trim();
+    if (!o || o.status !== 'active' || isBlockedEither(me, o)) return showFormError(f, '無法邀請此使用者。');
+    if (relation(me, o).state !== 'none') return showFormError(f, '你們之間已有進行中的邀請或已是語伴。');
+    if (message.length < 5) return showFormError(f, '請簡單介紹自己與交流意願（至少 5 個字）。');
+    const now = Date.now();
+    db().invitations.push({ id: Store.uid('inv'), fromId: me.id, toId: o.id, message, status: 'pending', createdAt: now, updatedAt: now });
+    Store.save();
+    closeModal();
+    toast(`已向 ${o.name} 送出學伴邀請`);
+    refresh();
+  },
+
+  reject(f, fd) {
+    const inv = db().invitations.find(i => i.id === f.dataset.id);
+    if (!inv || inv.status !== 'pending') return closeModal();
+    inv.status = 'rejected';
+    inv.reply = String(fd.get('reply') || '').trim();
+    inv.updatedAt = Date.now();
+    Store.save();
+    closeModal();
+    toast('已婉拒邀請');
+    refresh();
+  },
+
+  report(f, fd) {
+    const me = currentUser();
+    const o = byId(f.dataset.id);
+    const reason = fd.get('reason');
+    const detail = String(fd.get('detail') || '').trim();
+    if (!reason) return showFormError(f, '請選擇檢舉原因。');
+    if (reason === '其他' && !detail) return showFormError(f, '選擇「其他」時請說明原因。');
+    db().reports.push({ id: Store.uid('rp'), reporterId: me.id, targetId: o.id, reason, detail, status: 'open', createdAt: Date.now() });
+    if (fd.has('alsoBlock') && !me.blocked.includes(o.id)) {
+      me.blocked.push(o.id);
+      cancelPendingBetween(me.id, o.id);
+    }
+    Store.save();
+    closeModal();
+    toast('已送出檢舉，平台管理者將盡快處理。');
+    if (fd.has('alsoBlock')) location.hash = '#/search';
+    else refresh();
+  },
+
+  propose(f, fd) {
+    const me = currentUser();
+    const o = byId(f.dataset.partner);
+    const [slot, date] = String(fd.get('when') || '').split('|');
+    if (!o || !isPartner(me, o)) return showFormError(f, '只能與已配對的語伴安排交流。');
+    if (!slot || !date) return showFormError(f, '請選擇交流時間。');
+    const now = Date.now();
+    db().meetings.push({
+      id: Store.uid('mt'), proposerId: me.id, partnerId: o.id, slot, date,
+      mode: fd.get('mode'), note: String(fd.get('note') || '').trim(),
+      status: 'proposed', createdAt: now, updatedAt: now,
+    });
+    Store.save();
+    toast(`已向 ${o.name} 提出交流時間，等待對方確認`);
+    refresh();
+  },
+};
+
+/* ==========================================================
+ * 按鈕動作
+ * ========================================================== */
+function updateMeeting(id, status, msg) {
+  const m = db().meetings.find(x => x.id === id);
+  if (!m) return;
+  m.status = status;
+  m.updatedAt = Date.now();
+  Store.save();
+  toast(msg);
+  refresh();
+}
+
+const actions = {
+  'close-modal': () => closeModal(),
+  back: () => { if (history.length > 1) history.back(); else location.hash = '#/search'; },
+  'confirm-ok': () => { const fn = pendingConfirm; pendingConfirm = null; closeModal(); fn && fn(); },
+
+  logout() {
+    Store.session.clear();
+    toast('已登出');
+    location.hash = '#/login';
+  },
+  'fill-login'(el) {
+    const f = document.querySelector('form[data-form="login"]');
+    f.email.value = el.dataset.email;
+    f.password.value = el.dataset.pw;
+    f.querySelector('button[type="submit"]').focus();
+  },
+  'reset-data'() {
+    confirmDialog('重置示範資料', '所有帳號、邀請、交流安排與檢舉紀錄都會回到初始狀態，確定要重置嗎？', () => {
+      Store.reset();
+      toast('已重置示範資料');
+      location.hash = '#/login';
+      router();
+    }, '重置', true);
+  },
+
+  /* ----- 個人檔案 ----- */
+  'add-learn-row'() {
+    document.getElementById('learn-rows').insertAdjacentHTML('beforeend', learnRow());
+  },
+  'remove-learn-row'(el) {
+    const rows = document.querySelectorAll('.learn-row');
+    if (rows.length > 1) el.closest('.learn-row').remove();
+    else { el.closest('.learn-row').querySelector('select').value = ''; }
+  },
+  'clear-slots'(el) {
+    el.closest('form').querySelectorAll('input[name="availability"]').forEach(i => { i.checked = false; });
+  },
+  'notice-dismiss'(el) {
+    const me = currentUser();
+    me.notices.splice(Number(el.dataset.idx), 1);
+    Store.save();
+    refresh();
+  },
+
+  /* ----- 搜尋 ----- */
+  'reset-search'() {
+    Object.assign(searchState, { target: '', native: '', mutual: false, levelMin: 1, levelMax: 5, goals: [], modes: [], overlap: false, keyword: '', sort: 'score' });
+    refresh();
+  },
+
+  /* ----- 邀請 ----- */
+  'open-invite'(el) {
+    const me = currentUser();
+    const o = byId(el.dataset.id);
+    const m = computeMatch(me, o, 'exchange');
+    const suggestion = `你好，我是${me.name}！我的母語是${me.native.join('、')}，正在學${me.learning.map(x => x.lang).join('、')}。`
+      + (m.common.length ? `我們在${slotLabel(m.common[0])}好像都有空，` : '')
+      + '想問問你有沒有興趣成為語言學伴？';
+    openModal(`邀請 ${o.name} 成為語伴`, `<form data-form="invite" data-to="${o.id}" novalidate>
+      <div class="invite-target">${avatar(o, 'sm')}<div><strong>${esc(o.name)}</strong><small class="muted">母語 ${esc(o.native.join('、'))}・契合度 ${m.score}%</small></div></div>
+      <label class="field"><span>邀請訊息</span><textarea name="message" rows="5" maxlength="300">${esc(suggestion)}</textarea></label>
+      <p class="hint">🔒 對方接受邀請前，你的聯絡方式不會被看到。</p>
+      <div class="modal-actions"><button type="button" class="btn ghost" data-action="close-modal">取消</button><button class="btn primary" type="submit">送出邀請</button></div>
+    </form>`);
+  },
+  'inv-accept'(el) {
+    const me = currentUser();
+    const inv = db().invitations.find(i => i.id === el.dataset.id);
+    if (!inv || inv.status !== 'pending' || inv.toId !== me.id) return;
+    inv.status = 'accepted';
+    inv.updatedAt = Date.now();
+    // 若我也曾邀請對方，一併視為完成
+    db().invitations.forEach(i => {
+      if (i.status === 'pending' && i.fromId === me.id && i.toId === inv.fromId) { i.status = 'accepted'; i.updatedAt = Date.now(); }
+    });
+    Store.save();
+    toast(`🎉 配對成功！你和 ${byId(inv.fromId).name} 成為語伴了，可以開始安排交流時間。`);
+    refresh();
+  },
+  'inv-reject'(el) {
+    const inv = db().invitations.find(i => i.id === el.dataset.id);
+    openModal('婉拒邀請', `<form data-form="reject" data-id="${inv.id}">
+      <p>確定要婉拒 <b>${esc(byId(inv.fromId).name)}</b> 的邀請嗎？</p>
+      <label class="field"><span>給對方的回覆（選填）</span><textarea name="reply" rows="3" maxlength="150" placeholder="例如：謝謝邀請，但我們的時間不太能配合"></textarea></label>
+      <div class="modal-actions"><button type="button" class="btn ghost" data-action="close-modal">取消</button><button class="btn danger" type="submit">婉拒</button></div></form>`);
+  },
+  'inv-cancel'(el) {
+    confirmDialog('取消邀請', '確定要取消這份尚未被回覆的邀請嗎？', () => {
+      const inv = db().invitations.find(i => i.id === el.dataset.id);
+      if (!inv || inv.status !== 'pending') return;
+      inv.status = 'cancelled';
+      inv.updatedAt = Date.now();
+      Store.save();
+      toast('已取消邀請');
+      refresh();
+    }, '取消邀請', true);
+  },
+
+  /* ----- 交流安排 ----- */
+  'mt-confirm'(el) {
+    const me = currentUser();
+    const m = db().meetings.find(x => x.id === el.dataset.id);
+    const clash = myMeetings(me).find(x => x.id !== m.id && x.status === 'confirmed' && x.date === m.date && x.slot === m.slot);
+    if (clash) return toast('你在這個時段已有其他確認的交流。', 'error');
+    updateMeeting(m.id, 'confirmed', '✅ 交流時間已確認，系統已記錄這次安排');
+  },
+  'mt-decline'(el) { updateMeeting(el.dataset.id, 'declined', '已婉拒這個時間，對方可以再提出其他時段'); },
+  'mt-cancel'(el) {
+    confirmDialog('取消交流', '確定要取消／撤回這次交流安排嗎？', () => updateMeeting(el.dataset.id, 'cancelled', '已取消交流安排'), '確定取消', true);
+  },
+
+  /* ----- 安全：檢舉與封鎖 ----- */
+  'open-report'(el) {
+    const o = byId(el.dataset.id);
+    openModal(`檢舉 ${o.name}`, `<form data-form="report" data-id="${o.id}" novalidate>
+      <label class="field"><span>檢舉原因</span><select name="reason"><option value="">請選擇</option>${C.REPORT_REASONS.map(r => `<option>${esc(r)}</option>`).join('')}</select></label>
+      <label class="field"><span>詳細說明</span><textarea name="detail" rows="4" maxlength="300" placeholder="請描述發生的狀況，協助管理者判斷"></textarea></label>
+      <label class="check"><input type="checkbox" name="alsoBlock"> 同時封鎖此使用者</label>
+      <p class="hint">檢舉內容僅平台管理者可見，對方不會知道是誰檢舉。</p>
+      <div class="modal-actions"><button type="button" class="btn ghost" data-action="close-modal">取消</button><button class="btn danger" type="submit">送出檢舉</button></div></form>`);
+  },
+  block(el) {
+    const o = byId(el.dataset.id);
+    confirmDialog(`封鎖 ${o.name}`, '封鎖後雙方將無法在搜尋中看到彼此、無法送出邀請，未完成的邀請與交流邀約會自動取消。可隨時在「隱私與封鎖」解除。', () => {
+      const me = currentUser();
+      if (!me.blocked.includes(o.id)) me.blocked.push(o.id);
+      cancelPendingBetween(me.id, o.id);
+      Store.save();
+      toast(`已封鎖 ${o.name}`);
+      location.hash = '#/search';
+    }, '封鎖', true);
+  },
+  unblock(el) {
+    const me = currentUser();
+    me.blocked = me.blocked.filter(x => x !== el.dataset.id);
+    Store.save();
+    toast('已解除封鎖');
+    refresh();
+  },
+
+  /* ----- 管理者 ----- */
+  'rp-handle'(el) {
+    const r = db().reports.find(x => x.id === el.dataset.id);
+    const target = byId(r.targetId);
+    const act = el.dataset.act;
+    const run = () => {
+      const now = Date.now();
+      if (act === 'dismiss') {
+        Object.assign(r, { status: 'dismissed', action: '駁回（未違規）', handledAt: now });
+      } else if (act === 'warn') {
+        Object.assign(r, { status: 'resolved', action: '已發出警告', handledAt: now });
+        target.notices.push({ text: `你的帳號因「${r.reason}」被檢舉並經管理者確認，請遵守社群規範，再次違規可能會被停權。`, at: now });
+      } else {
+        Object.assign(r, { status: 'resolved', action: '帳號停權', handledAt: now });
+        suspendUser(target);
+        // 同一帳號的其他待處理檢舉一併結案
+        db().reports.forEach(x => {
+          if (x.targetId === target.id && x.status === 'open') Object.assign(x, { status: 'resolved', action: '帳號停權（併案處理）', handledAt: now });
+        });
+      }
+      Store.save();
+      toast('檢舉已處理');
+      refresh();
+    };
+    if (act === 'suspend') confirmDialog('停權帳號', `確定要停權「${esc(target.name)}」嗎？停權後該帳號無法登入，也不會出現在搜尋結果。`, run, '停權', true);
+    else run();
+  },
+  'acct-toggle'(el) {
+    const u = byId(el.dataset.id);
+    if (u.status === 'active') {
+      confirmDialog('停權帳號', `確定要停權「${esc(u.name)}」嗎？`, () => { suspendUser(u); Store.save(); toast('帳號已停權'); refresh(); }, '停權', true);
+    } else {
+      u.status = 'active';
+      Store.save();
+      toast('帳號已恢復');
+      refresh();
+    }
+  },
+};
+
+function suspendUser(u) {
+  u.status = 'suspended';
+  db().users.forEach(o => { if (o.id !== u.id) cancelPendingBetween(u.id, o.id); });
+}
+
+/* ==========================================================
+ * 事件綁定
+ * ========================================================== */
+document.addEventListener('submit', e => {
+  const f = e.target.closest('form[data-form]');
+  if (!f) return;
+  e.preventDefault();
+  forms[f.dataset.form]?.(f, new FormData(f));
+});
+
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-action]');
+  if (!el || el.disabled) return;
+  const fn = actions[el.dataset.action];
+  if (fn) { e.preventDefault(); fn(el); }
+});
+
+function onSearchChange(e) {
+  const f = e.target.closest('form[data-form="search"]');
+  if (!f) return;
+  const prevMode = searchState.mode;
+  const prevTarget = searchState.target;
+  readSearchForm(f);
+  const me = currentUser();
+  if (!me) return;
+  if (searchState.mode !== prevMode || searchState.target !== prevTarget) refresh(); // 欄位標籤會改變
+  else document.getElementById('search-results').innerHTML = searchResultsHtml(me);
+}
+document.addEventListener('change', onSearchChange);
+document.addEventListener('input', e => { if (e.target.name === 'keyword') onSearchChange(e); });
+
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+
+window.addEventListener('hashchange', () => { router(); window.scrollTo(0, 0); });
+window.addEventListener('storage', () => { Store.load(); refresh(); }); // 多分頁同步
+
+Store.load();
+router();
