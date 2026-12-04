@@ -374,7 +374,7 @@ function viewLogin() {
     ${savedAccountsHtml()}
     <div class="or-divider"><span>或用學校信箱</span></div>
     <form data-form="login" novalidate>
-      <label class="field"><span>政大信箱</span><input type="email" name="email" autocomplete="username" placeholder="學號@nccu.edu.tw" required></label>
+      <label class="field"><span>政大信箱</span><input type="email" name="email" autocomplete="username" placeholder="學號@g.nccu.edu.tw" required></label>
       <label class="field"><span>密碼</span><input type="password" name="password" autocomplete="current-password" required></label>
       <button class="btn block btn-outline" type="submit">${ICONS.mail}登入</button>
     </form>
@@ -1014,7 +1014,7 @@ const forms = {
 
   forgot(f, fd) {
     const email = String(fd.get('email') || '').trim().toLowerCase();
-    if (!/^[^\s@]+@nccu\.edu\.tw$/.test(email)) return showFormError(f, `請輸入政大信箱（${C.EMAIL_DOMAIN}）。`);
+    if (!C.EMAIL_RE.test(email)) return showFormError(f, `請輸入政大信箱（${C.EMAIL_DOMAIN}）。`);
     run(() => Store.resetPassword(email), '如果此信箱已註冊，重設密碼的連結已寄出，請到信箱查看。', f)
       .then(ok => { if (ok) location.hash = '#/login'; });
   },
@@ -1024,7 +1024,7 @@ const forms = {
     const email = String(fd.get('email') || '').trim().toLowerCase();
     const pw = String(fd.get('password') || '');
     if (!name) return showFormError(f, '請輸入顯示名稱。');
-    if (!/^[^\s@]+@nccu\.edu\.tw$/.test(email)) return showFormError(f, `請使用政大信箱（${C.EMAIL_DOMAIN}）註冊。`);
+    if (!C.EMAIL_RE.test(email)) return showFormError(f, `請使用政大信箱（${C.EMAIL_DOMAIN}）註冊。`);
     if (pw.length < 6) return showFormError(f, '密碼至少需要 6 碼。');
     if (pw !== fd.get('password2')) return showFormError(f, '兩次輸入的密碼不一致。');
     if (!fd.has('agree')) return showFormError(f, '請勾選同意使用規範。');
