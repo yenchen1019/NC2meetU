@@ -1,0 +1,172 @@
+rules_version = '2';
+
+// 政在找語伴 NC²meetU — Firestore 安全規則
+// 原則：
+//   1. 只有「已驗證的政大信箱」帳號能讀寫任何資料
+//   2. 聯絡方式只對配對成功、且未互相封鎖的語伴開放
+//   3. 一般使用者不能修改自己的角色（role）與帳號狀態（status）
+//   4. 檢舉內容只有管理者看得到
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- 共用函式 ----------
+    function signedIn() { return request.auth != null; }
+    function uid() { return request.auth.uid; }
+    function verified() {
+      return signedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email.matches('^[^@]+@nccu[.]edu[.]tw$');
+    }
+    function userDoc(id) { return get(/databases/$(database)/documents/users/$(id)).data; }
+    function isAdmin() {
+      return verified() && exists(/databases/$(database)/documents/users/$(uid()))
+        && userDoc(uid()).role == 'admin';
+    }
+    function isActive() {
+      return verified() && exists(/databases/$(database)/documents/users/$(uid()))
+        && userDoc(uid()).status == 'active';
+    }
+    function pairId(a, b) { return a < b ? a + '_' + b : b + '_' + a; }
+    function isPair(a, b) { return exists(/databases/$(database)/documents/pairs/$(pairId(a, b))); }
+    function pairAfter(a, b) { return existsAfter(/databases/$(database)/documents/pairs/$(pairId(a, b))); }
+    function blockedEither(a, b) {
+      return exists(/databases/$(database)/documents/blocks/$(a + '_' + b))
+        || exists(/databases/$(database)/documents/blocks/$(b + '_' + a));
+    }
+    function changedOnly(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
+    }
+
+    // ---------- D1 使用者帳號與檔案 ----------
+    match /users/{userId} {
+      // 公開檔案：已驗證的政大使用者都能讀（隱藏的欄位在寫入時就會被清空）
+      allow read: if verified();
+      allow create: if verified() && uid() == userId
+        && request.resource.data.role == 'user'
+        && request.resource.data.status == 'active';
+      allow update: if verified() && (
+        (uid() == userId && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'status', 'createdAt']))
+        || (isAdmin() && changedOnly(['status']) && request.resource.data.status in ['active', 'suspended'])
+      );
+
+      // 信箱、平台通知：本人與管理者
+      match /private/{docId} {
+        allow read: if verified() && (uid() == userId || isAdmin());
+        allow create: if verified() && uid() == userId && request.resource.data.email == request.auth.token.email;
+        allow update: if verified() && (
+          (uid() == userId && changedOnly(['notices']))
+          || (isAdmin() && changedOnly(['notices']))
+        );
+      }
+
+      // 聯絡方式與完整檔案：本人、配對成功且未封鎖的語伴、管理者
+      match /shared/{docId} {
+        allow read: if verified() && (
+          uid() == userId || isAdmin()
+          || (isPair(uid(), userId) && !blockedEither(uid(), userId))
+        );
+        allow write: if verified() && uid() == userId;
+      }
+    }
+
+    // 管理者用 collectionGroup 一次讀取所有使用者的 private / shared
+    match /{path=**}/private/{docId} {
+      allow read: if isAdmin();
+    }
+    match /{path=**}/shared/{docId} {
+      allow read: if isAdmin();
+    }
+
+    // 封鎖名單：文件 ID 為「封鎖者_被封鎖者」，雙方都能讀到（用來互相隱藏）
+    match /blocks/{blockId} {
+      allow read: if verified() && (resource.data.blocker == uid() || resource.data.blocked == uid() || isAdmin());
+      allow create: if verified()
+        && request.resource.data.blocker == uid()
+        && blockId == uid() + '_' + request.resource.data.blocked
+        && request.resource.data.blocked != uid();
+      allow delete: if verified() && resource.data.blocker == uid();
+    }
+
+    // ---------- D2 學伴邀請 ----------
+    match /invitations/{invId} {
+      allow read: if verified() && (uid() in resource.data.participants || isAdmin());
+
+      allow create: if isActive()
+        && request.resource.data.fromId == uid()
+        && request.resource.data.toId != uid()
+        && request.resource.data.participants == [uid(), request.resource.data.toId]
+        && request.resource.data.status == 'pending'
+        && request.resource.data.message is string
+        && request.resource.data.message.size() <= 300
+        && exists(/databases/$(database)/documents/users/$(request.resource.data.toId))
+        && userDoc(request.resource.data.toId).status == 'active'
+        && !blockedEither(uid(), request.resource.data.toId);
+
+      allow update: if verified() && resource.data.status == 'pending' && (
+        // 受邀者：接受或婉拒（可附回覆）
+        (uid() == resource.data.toId
+          && request.resource.data.status in ['accepted', 'rejected']
+          && changedOnly(['status', 'reply', 'updatedAt']))
+        // 任一方：取消（含封鎖時自動取消）
+        || (uid() in resource.data.participants
+          && request.resource.data.status == 'cancelled'
+          && changedOnly(['status', 'updatedAt']))
+        // 邀請者：對方也邀請了我、我接受後，我的邀請一併標記完成
+        || (uid() == resource.data.fromId
+          && request.resource.data.status == 'accepted'
+          && pairAfter(resource.data.fromId, resource.data.toId)
+          && changedOnly(['status', 'updatedAt']))
+        // 管理者停權帳號時取消
+        || (isAdmin() && request.resource.data.status == 'cancelled' && changedOnly(['status', 'updatedAt']))
+      );
+    }
+
+    // 配對成功的語伴關係：只能由受邀者在接受邀請的同一批次中建立
+    match /pairs/{pid} {
+      allow read: if verified() && (uid() in resource.data.members || isAdmin());
+      allow create: if isActive() && pairCreateOk(pid);
+    }
+    function pairCreateOk(pid) {
+      let inv = getAfter(/databases/$(database)/documents/invitations/$(request.resource.data.invitationId)).data;
+      return inv.status == 'accepted'
+        && inv.toId == uid()
+        && pid == pairId(inv.fromId, inv.toId)
+        && request.resource.data.members.hasAll([inv.fromId, inv.toId])
+        && request.resource.data.members.size() == 2;
+    }
+
+    // ---------- D3 交流安排 ----------
+    match /meetings/{meetingId} {
+      allow read: if verified() && (uid() in resource.data.participants || isAdmin());
+
+      allow create: if isActive()
+        && request.resource.data.proposerId == uid()
+        && request.resource.data.participants == [uid(), request.resource.data.partnerId]
+        && request.resource.data.status == 'proposed'
+        && isPair(uid(), request.resource.data.partnerId)
+        && !blockedEither(uid(), request.resource.data.partnerId);
+
+      allow update: if verified() && changedOnly(['status', 'updatedAt']) && (
+        // 對方：確認或婉拒提出的時間
+        (uid() == resource.data.partnerId && resource.data.status == 'proposed'
+          && request.resource.data.status in ['confirmed', 'declined'])
+        // 任一方：撤回或取消
+        || (uid() in resource.data.participants && resource.data.status in ['proposed', 'confirmed']
+          && request.resource.data.status == 'cancelled')
+        // 管理者停權帳號時取消
+        || (isAdmin() && request.resource.data.status == 'cancelled')
+      );
+    }
+
+    // ---------- D4 檢舉紀錄 ----------
+    match /reports/{reportId} {
+      allow read: if isAdmin() || (verified() && resource.data.reporterId == uid());
+      allow create: if verified()
+        && request.resource.data.reporterId == uid()
+        && request.resource.data.targetId != uid()
+        && request.resource.data.status == 'open'
+        && request.resource.data.reason is string;
+      allow update: if isAdmin();
+    }
+  }
+}

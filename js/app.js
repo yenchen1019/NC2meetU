@@ -21,15 +21,34 @@ function fmtDateLabel(str) {
 }
 
 /** 目前登入者；若帳號已被停權則自動登出 */
+let suspendedNotified = false;
 function currentUser() {
-  const id = Store.session.get();
-  const u = id && byId(id);
+  if (Store.phase !== 'ready' || !Store.authUser) return null;
+  const u = byId(Store.authUser.uid);
   if (u && u.status === 'active') return u;
-  if (u && u.status === 'suspended') {
-    Store.session.clear();
+  if (u && u.status === 'suspended' && !suspendedNotified) {
+    suspendedNotified = true;
+    Store.logout().finally(() => { suspendedNotified = false; });
     setTimeout(() => toast('此帳號已被平台停權，如有疑問請聯絡管理者。', 'error'), 0);
   }
   return null;
+}
+
+/** 執行非同步動作：處理按鈕狀態與錯誤訊息；成功回傳 true */
+async function run(task, okMsg, form) {
+  const btn = form?.querySelector('button[type="submit"]');
+  if (btn) btn.disabled = true;
+  try {
+    await task();
+    if (okMsg) toast(okMsg);
+    return true;
+  } catch (e) {
+    if (form && form.isConnected) showFormError(form, e.message);
+    else toast(e.message, 'error');
+    return false;
+  } finally {
+    if (btn && btn.isConnected) btn.disabled = false;
+  }
 }
 
 /* ==========================================================
@@ -142,21 +161,6 @@ function badgeCounts(me) {
   };
 }
 
-/** 封鎖或停權時，清除雙方未完成的邀請與交流邀約 */
-function cancelPendingBetween(aId, bId) {
-  const now = Date.now();
-  db().invitations.forEach(i => {
-    if (i.status === 'pending' && ((i.fromId === aId && i.toId === bId) || (i.fromId === bId && i.toId === aId))) {
-      i.status = 'cancelled'; i.updatedAt = now;
-    }
-  });
-  db().meetings.forEach(m => {
-    if (m.status === 'proposed' && ((m.proposerId === aId && m.partnerId === bId) || (m.proposerId === bId && m.partnerId === aId))) {
-      m.status = 'cancelled'; m.updatedAt = now;
-    }
-  });
-}
-
 /* ==========================================================
  * UI 小元件
  * ========================================================== */
@@ -242,8 +246,10 @@ function openModal(title, body) {
   document.body.appendChild(wrap);
   wrap.querySelector('textarea, input, select')?.focus();
 }
-function closeModal() {
-  document.querySelector('.modal-backdrop')?.remove();
+function closeModal(flush = true) {
+  const had = document.querySelector('.modal-backdrop');
+  had?.remove();
+  if (had && flush) setTimeout(tryRender, 0);
 }
 function confirmDialog(title, message, onOk, okText = '確定', danger = false) {
   pendingConfirm = onOk;
@@ -274,7 +280,7 @@ function shell(me, active, content) {
       ['schedule', '交流安排', '📅', b.meet], ['profile', '我的語言檔案', '👤', 0], ['settings', '隱私與封鎖', '🔒', 0]];
   return `<div class="layout">
     <aside class="sidebar">
-      <a class="brand" href="#/${me.role === 'admin' ? 'admin' : 'home'}"><span class="brand-logo">語</span><span>政大語伴<small>LinguaMate</small></span></a>
+      <a class="brand" href="#/${me.role === 'admin' ? 'admin' : 'home'}"><span class="brand-logo">語</span><span>政在找語伴<small>NC²meetU</small></span></a>
       <nav>${nav.map(([r, label, icon, n]) => `
         <a href="#/${r}" class="${active === r ? 'active' : ''}"><span class="nav-icon">${icon}</span><span>${label}</span>${n ? `<span class="badge">${n}</span>` : ''}</a>`).join('')}
       </nav>
@@ -307,7 +313,7 @@ function authSide() {
 }
 
 function viewLogin() {
-  const demos = [
+  const demos = !window.SHOW_DEMO_ACCOUNTS ? [] : [
     ['王小明（中文母語・學日文/英文）', '111356001@nccu.edu.tw', 'demo123'],
     ['佐藤 由紀（日文母語・學中文）', '113ex001@nccu.edu.tw', 'demo123'],
     ['Emma Johnson（英文母語・學中文）', '113ex003@nccu.edu.tw', 'demo123'],
@@ -315,19 +321,18 @@ function viewLogin() {
   ];
   return `<div class="auth-wrap">
     <section class="auth-card">
-      <div class="brand big"><span class="brand-logo">語</span><span>政大語伴<small>LinguaMate 語言學伴媒合平臺</small></span></div>
+      <div class="brand big"><span class="brand-logo">語</span><span>政在找語伴<small>NC²meetU 語言學伴媒合系統</small></span></div>
       <h1>登入</h1>
       <form data-form="login" novalidate>
         <label class="field"><span>政大信箱</span><input type="email" name="email" autocomplete="username" placeholder="學號@nccu.edu.tw" required></label>
         <label class="field"><span>密碼</span><input type="password" name="password" autocomplete="current-password" required></label>
         <button class="btn primary block" type="submit">登入</button>
       </form>
-      <p class="center">還沒有帳號？<a href="#/register">立即註冊</a></p>
-      <div class="demo-box">
+      <p class="center"><a href="#/forgot">忘記密碼？</a>・還沒有帳號？<a href="#/register">立即註冊</a></p>
+      ${demos.length ? `<div class="demo-box">
         <strong>示範帳號（點選自動填入）</strong>
         ${demos.map(([label, email, pw]) => `<button class="demo-btn" data-action="fill-login" data-email="${email}" data-pw="${pw}">${esc(label)}<small>${email}</small></button>`).join('')}
-        <button class="link-btn" data-action="reset-data">重置所有示範資料</button>
-      </div>
+      </div>` : ''}
     </section>
     ${authSide()}
   </div>`;
@@ -336,9 +341,9 @@ function viewLogin() {
 function viewRegister() {
   return `<div class="auth-wrap">
     <section class="auth-card">
-      <div class="brand big"><span class="brand-logo">語</span><span>政大語伴<small>LinguaMate 語言學伴媒合平臺</small></span></div>
+      <div class="brand big"><span class="brand-logo">語</span><span>政在找語伴<small>NC²meetU 語言學伴媒合系統</small></span></div>
       <h1>註冊帳號</h1>
-      <p class="muted">目前僅開放政治大學師生以 ${C.EMAIL_DOMAIN} 信箱註冊，以提升使用者可信度。</p>
+      <p class="muted">目前僅開放政治大學師生以 ${C.EMAIL_DOMAIN} 信箱註冊。送出後系統會寄出驗證信，完成信箱驗證才能開始使用，以確保每位使用者都是政大成員。</p>
       <form data-form="register" novalidate>
         <label class="field"><span>顯示名稱</span><input name="name" maxlength="30" required></label>
         <label class="field"><span>政大信箱</span><input type="email" name="email" placeholder="學號${C.EMAIL_DOMAIN}" required></label>
@@ -352,6 +357,39 @@ function viewRegister() {
     ${authSide()}
   </div>`;
 }
+
+function viewForgot() {
+  return `<div class="auth-wrap">
+    <section class="auth-card">
+      <div class="brand big"><span class="brand-logo">語</span><span>政在找語伴<small>NC²meetU 語言學伴媒合系統</small></span></div>
+      <h1>重設密碼</h1>
+      <p class="muted">輸入註冊時使用的政大信箱，我們會寄送重設密碼的連結給你。</p>
+      <form data-form="forgot" novalidate>
+        <label class="field"><span>政大信箱</span><input type="email" name="email" autocomplete="username" placeholder="學號${C.EMAIL_DOMAIN}" required></label>
+        <button class="btn primary block" type="submit">寄送重設連結</button>
+      </form>
+      <p class="center"><a href="#/login">返回登入</a></p>
+    </section>
+    ${authSide()}
+  </div>`;
+}
+
+function viewVerify() {
+  const email = Store.authUser?.email || '';
+  return `<div class="auth-wrap">
+    <section class="auth-card">
+      <div class="brand big"><span class="brand-logo">語</span><span>政在找語伴<small>NC²meetU 語言學伴媒合系統</small></span></div>
+      <h1>📬 請驗證你的政大信箱</h1>
+      <p>我們已寄出驗證信到 <b>${esc(email)}</b>。請到政大信箱點選信中的連結，完成後回到這裡按下「我已完成驗證」。</p>
+      <p class="hint">沒收到信？請檢查垃圾郵件匣，或重新寄送。驗證是為了確認每位使用者都是政大成員，降低假帳號與騷擾的風險。</p>
+      <button class="btn primary block" data-action="check-verified">我已完成驗證</button>
+      <p class="center"><button class="link-btn" data-action="resend-verify">重新寄送驗證信</button>・<button class="link-btn" data-action="logout">改用其他帳號</button></p>
+    </section>
+    ${authSide()}
+  </div>`;
+}
+
+const viewLoading = (msg = '資料載入中…') => `<div class="loading-screen"><div class="spinner"></div><p class="muted">${esc(msg)}</p></div>`;
 
 /* ==========================================================
  * 頁面：首頁
@@ -870,17 +908,27 @@ function viewAdmin(me, tab = 'reports') {
 /* ==========================================================
  * 路由
  * ========================================================== */
+let lastPhase = null;
 function router() {
-  closeModal();
+  closeModal(false);
+  userEditing = false;
+  needsRender = false;
+  lastPhase = Store.phase;
   const [name = '', param] = location.hash.replace(/^#\/?/, '').split('/');
-  const me = currentUser();
+  const phase = Store.phase;
 
+  if (phase === 'loading') { appEl.innerHTML = viewLoading(); return; }
+  if (phase === 'error') { appEl.innerHTML = viewLoading(`無法載入資料：${Store.error}`); return; }
+  if (phase === 'unverified') { appEl.innerHTML = viewVerify(); return; }
+  const me = currentUser();
   if (!me) {
-    appEl.innerHTML = name === 'register' ? viewRegister() : viewLogin();
-    if (name !== 'register' && name !== 'login' && name !== '') location.replace('#/login');
+    if (phase === 'ready') { appEl.innerHTML = viewLoading(); return; } // 停權登出中
+    const authViews = { register: viewRegister, forgot: viewForgot };
+    appEl.innerHTML = (authViews[name] || viewLogin)();
+    if (!authViews[name] && name !== 'login') location.replace('#/login');
     return;
   }
-  if (name === 'login' || name === 'register' || name === '') {
+  if (name === 'login' || name === 'register' || name === 'forgot' || name === '') {
     location.replace(me.role === 'admin' ? '#/admin' : '#/home');
     return;
   }
@@ -919,12 +967,16 @@ function refresh() {
 const forms = {
   login(f, fd) {
     const email = String(fd.get('email') || '').trim().toLowerCase();
-    const u = db().users.find(x => x.email.toLowerCase() === email);
-    if (!u || u.password !== fd.get('password')) return showFormError(f, '信箱或密碼錯誤。');
-    if (u.status === 'suspended') return showFormError(f, '此帳號已被平台停權，如有疑問請聯絡管理者。');
-    Store.session.set(u.id);
-    toast(`歡迎回來，${u.name}！`);
-    location.hash = u.role === 'admin' ? '#/admin' : '#/home';
+    const pw = String(fd.get('password') || '');
+    if (!email || !pw) return showFormError(f, '請輸入信箱與密碼。');
+    run(() => Store.login(email, pw), '', f);
+  },
+
+  forgot(f, fd) {
+    const email = String(fd.get('email') || '').trim().toLowerCase();
+    if (!/^[^\s@]+@nccu\.edu\.tw$/.test(email)) return showFormError(f, `請輸入政大信箱（${C.EMAIL_DOMAIN}）。`);
+    run(() => Store.resetPassword(email), '如果此信箱已註冊，重設密碼的連結已寄出，請到信箱查看。', f)
+      .then(ok => { if (ok) location.hash = '#/login'; });
   },
 
   register(f, fd) {
@@ -933,16 +985,11 @@ const forms = {
     const pw = String(fd.get('password') || '');
     if (!name) return showFormError(f, '請輸入顯示名稱。');
     if (!/^[^\s@]+@nccu\.edu\.tw$/.test(email)) return showFormError(f, `請使用政大信箱（${C.EMAIL_DOMAIN}）註冊。`);
-    if (db().users.some(u => u.email.toLowerCase() === email)) return showFormError(f, '此信箱已註冊過。');
     if (pw.length < 6) return showFormError(f, '密碼至少需要 6 碼。');
     if (pw !== fd.get('password2')) return showFormError(f, '兩次輸入的密碼不一致。');
     if (!fd.has('agree')) return showFormError(f, '請勾選同意使用規範。');
-    const u = Store.makeUser({ id: Store.uid('u'), name, email, password: pw });
-    db().users.push(u);
-    Store.save();
-    Store.session.set(u.id);
-    toast('註冊成功！請先完成你的語言學習檔案。');
-    location.hash = '#/profile';
+    run(() => Store.register(name, email, pw), '註冊成功！驗證信已寄出，請到政大信箱完成驗證。', f)
+      .then(ok => { if (ok) location.hash = '#/profile'; });
   },
 
   profile(f, fd) {
@@ -964,41 +1011,31 @@ const forms = {
     if (!goals.length) return showFormError(f, '請至少選擇一個學習目標。');
     if (!modes.length) return showFormError(f, '請至少選擇一種交流方式。');
 
-    Object.assign(me, {
+    run(() => Store.saveProfile({
       name, native, learning, goals, modes,
       department: String(fd.get('department') || '').trim(),
       bio: String(fd.get('bio') || '').trim(),
       contact: String(fd.get('contact') || '').trim(),
       availability: sortSlots(fd.getAll('availability')),
-    });
-    Store.save();
-    toast('語言檔案已儲存');
-    refresh();
+    }), '語言檔案已儲存', f).then(ok => { if (ok) { userEditing = false; refresh(); } });
   },
 
   privacy(f, fd) {
-    const me = currentUser();
-    me.privacy = {
+    run(() => Store.savePrivacy({
       searchable: fd.has('searchable'),
       showDepartment: fd.has('showDepartment'),
       showBio: fd.has('showBio'),
       showAvailability: fd.has('showAvailability'),
-    };
-    Store.save();
-    toast('隱私設定已更新');
-    refresh();
+    }), '隱私設定已更新', f).then(ok => { if (ok) { userEditing = false; refresh(); } });
   },
 
   password(f, fd) {
-    const me = currentUser();
+    const current = String(fd.get('current') || '');
     const next = String(fd.get('next') || '');
-    if (fd.get('current') !== me.password) return showFormError(f, '目前密碼不正確。');
+    if (!current) return showFormError(f, '請輸入目前密碼。');
     if (next.length < 6) return showFormError(f, '新密碼至少需要 6 碼。');
     if (next !== fd.get('next2')) return showFormError(f, '兩次輸入的新密碼不一致。');
-    me.password = next;
-    Store.save();
-    toast('密碼已更新');
-    refresh();
+    run(() => Store.changePassword(current, next), '密碼已更新', f).then(ok => { if (ok) { userEditing = false; refresh(); } });
   },
 
   invite(f, fd) {
@@ -1008,24 +1045,13 @@ const forms = {
     if (!o || o.status !== 'active' || isBlockedEither(me, o)) return showFormError(f, '無法邀請此使用者。');
     if (relation(me, o).state !== 'none') return showFormError(f, '你們之間已有進行中的邀請或已是語伴。');
     if (message.length < 5) return showFormError(f, '請簡單介紹自己與交流意願（至少 5 個字）。');
-    const now = Date.now();
-    db().invitations.push({ id: Store.uid('inv'), fromId: me.id, toId: o.id, message, status: 'pending', createdAt: now, updatedAt: now });
-    Store.save();
-    closeModal();
-    toast(`已向 ${o.name} 送出學伴邀請`);
-    refresh();
+    run(() => Store.sendInvite(o.id, message), `已向 ${o.name} 送出學伴邀請`, f).then(ok => { if (ok) closeModal(); });
   },
 
   reject(f, fd) {
     const inv = db().invitations.find(i => i.id === f.dataset.id);
     if (!inv || inv.status !== 'pending') return closeModal();
-    inv.status = 'rejected';
-    inv.reply = String(fd.get('reply') || '').trim();
-    inv.updatedAt = Date.now();
-    Store.save();
-    closeModal();
-    toast('已婉拒邀請');
-    refresh();
+    run(() => Store.rejectInvite(inv.id, String(fd.get('reply') || '').trim()), '已婉拒邀請', f).then(ok => { if (ok) closeModal(); });
   },
 
   report(f, fd) {
@@ -1035,16 +1061,15 @@ const forms = {
     const detail = String(fd.get('detail') || '').trim();
     if (!reason) return showFormError(f, '請選擇檢舉原因。');
     if (reason === '其他' && !detail) return showFormError(f, '選擇「其他」時請說明原因。');
-    db().reports.push({ id: Store.uid('rp'), reporterId: me.id, targetId: o.id, reason, detail, status: 'open', createdAt: Date.now() });
-    if (fd.has('alsoBlock') && !me.blocked.includes(o.id)) {
-      me.blocked.push(o.id);
-      cancelPendingBetween(me.id, o.id);
-    }
-    Store.save();
-    closeModal();
-    toast('已送出檢舉，平台管理者將盡快處理。');
-    if (fd.has('alsoBlock')) location.hash = '#/search';
-    else refresh();
+    const alsoBlock = fd.has('alsoBlock') && !me.blocked.includes(o.id);
+    run(async () => {
+      await Store.report(o.id, reason, detail);
+      if (alsoBlock) await Store.block(o.id);
+    }, '已送出檢舉，平台管理者將盡快處理。', f).then(ok => {
+      if (!ok) return;
+      closeModal();
+      if (alsoBlock) location.hash = '#/search';
+    });
   },
 
   propose(f, fd) {
@@ -1053,15 +1078,8 @@ const forms = {
     const [slot, date] = String(fd.get('when') || '').split('|');
     if (!o || !isPartner(me, o)) return showFormError(f, '只能與已配對的語伴安排交流。');
     if (!slot || !date) return showFormError(f, '請選擇交流時間。');
-    const now = Date.now();
-    db().meetings.push({
-      id: Store.uid('mt'), proposerId: me.id, partnerId: o.id, slot, date,
-      mode: fd.get('mode'), note: String(fd.get('note') || '').trim(),
-      status: 'proposed', createdAt: now, updatedAt: now,
-    });
-    Store.save();
-    toast(`已向 ${o.name} 提出交流時間，等待對方確認`);
-    refresh();
+    run(() => Store.proposeMeeting(o.id, { slot, date, mode: fd.get('mode'), note: String(fd.get('note') || '').trim() }),
+      `已向 ${o.name} 提出交流時間，等待對方確認`, f);
   },
 };
 
@@ -1069,13 +1087,8 @@ const forms = {
  * 按鈕動作
  * ========================================================== */
 function updateMeeting(id, status, msg) {
-  const m = db().meetings.find(x => x.id === id);
-  if (!m) return;
-  m.status = status;
-  m.updatedAt = Date.now();
-  Store.save();
-  toast(msg);
-  refresh();
+  if (!db().meetings.some(x => x.id === id)) return;
+  run(() => Store.setMeetingStatus(id, status), msg);
 }
 
 const actions = {
@@ -1084,23 +1097,23 @@ const actions = {
   'confirm-ok': () => { const fn = pendingConfirm; pendingConfirm = null; closeModal(); fn && fn(); },
 
   logout() {
-    Store.session.clear();
-    toast('已登出');
-    location.hash = '#/login';
+    run(() => Store.logout(), '已登出').then(() => { location.hash = '#/login'; });
+  },
+  'resend-verify'() {
+    run(() => Store.resendVerification(), '驗證信已重新寄出');
+  },
+  'check-verified'(el) {
+    el.disabled = true;
+    run(async () => {
+      const ok = await Store.checkVerified();
+      if (!ok) throw new Error('尚未偵測到驗證，請先點選信中的驗證連結。');
+    }, '信箱驗證完成，歡迎加入！').finally(() => { if (el.isConnected) el.disabled = false; });
   },
   'fill-login'(el) {
     const f = document.querySelector('form[data-form="login"]');
     f.email.value = el.dataset.email;
     f.password.value = el.dataset.pw;
     f.querySelector('button[type="submit"]').focus();
-  },
-  'reset-data'() {
-    confirmDialog('重置示範資料', '所有帳號、邀請、交流安排與檢舉紀錄都會回到初始狀態，確定要重置嗎？', () => {
-      Store.reset();
-      toast('已重置示範資料');
-      location.hash = '#/login';
-      router();
-    }, '重置', true);
   },
 
   /* ----- 個人檔案 ----- */
@@ -1116,10 +1129,7 @@ const actions = {
     el.closest('form').querySelectorAll('input[name="availability"]').forEach(i => { i.checked = false; });
   },
   'notice-dismiss'(el) {
-    const me = currentUser();
-    me.notices.splice(Number(el.dataset.idx), 1);
-    Store.save();
-    refresh();
+    run(() => Store.dismissNotice(Number(el.dataset.idx)));
   },
 
   /* ----- 搜尋 ----- */
@@ -1147,15 +1157,8 @@ const actions = {
     const me = currentUser();
     const inv = db().invitations.find(i => i.id === el.dataset.id);
     if (!inv || inv.status !== 'pending' || inv.toId !== me.id) return;
-    inv.status = 'accepted';
-    inv.updatedAt = Date.now();
-    // 若我也曾邀請對方，一併視為完成
-    db().invitations.forEach(i => {
-      if (i.status === 'pending' && i.fromId === me.id && i.toId === inv.fromId) { i.status = 'accepted'; i.updatedAt = Date.now(); }
-    });
-    Store.save();
-    toast(`🎉 配對成功！你和 ${byId(inv.fromId).name} 成為語伴了，可以開始安排交流時間。`);
-    refresh();
+    el.disabled = true;
+    run(() => Store.acceptInvite(inv.id), `🎉 配對成功！你和 ${byId(inv.fromId).name} 成為語伴了，可以開始安排交流時間。`);
   },
   'inv-reject'(el) {
     const inv = db().invitations.find(i => i.id === el.dataset.id);
@@ -1168,11 +1171,7 @@ const actions = {
     confirmDialog('取消邀請', '確定要取消這份尚未被回覆的邀請嗎？', () => {
       const inv = db().invitations.find(i => i.id === el.dataset.id);
       if (!inv || inv.status !== 'pending') return;
-      inv.status = 'cancelled';
-      inv.updatedAt = Date.now();
-      Store.save();
-      toast('已取消邀請');
-      refresh();
+      run(() => Store.cancelInvite(inv.id), '已取消邀請');
     }, '取消邀請', true);
   },
 
@@ -1202,20 +1201,11 @@ const actions = {
   block(el) {
     const o = byId(el.dataset.id);
     confirmDialog(`封鎖 ${o.name}`, '封鎖後雙方將無法在搜尋中看到彼此、無法送出邀請，未完成的邀請與交流邀約會自動取消。可隨時在「隱私與封鎖」解除。', () => {
-      const me = currentUser();
-      if (!me.blocked.includes(o.id)) me.blocked.push(o.id);
-      cancelPendingBetween(me.id, o.id);
-      Store.save();
-      toast(`已封鎖 ${o.name}`);
-      location.hash = '#/search';
+      run(() => Store.block(o.id), `已封鎖 ${o.name}`).then(ok => { if (ok) location.hash = '#/search'; });
     }, '封鎖', true);
   },
   unblock(el) {
-    const me = currentUser();
-    me.blocked = me.blocked.filter(x => x !== el.dataset.id);
-    Store.save();
-    toast('已解除封鎖');
-    refresh();
+    run(() => Store.unblock(el.dataset.id), '已解除封鎖');
   },
 
   /* ----- 管理者 ----- */
@@ -1223,45 +1213,19 @@ const actions = {
     const r = db().reports.find(x => x.id === el.dataset.id);
     const target = byId(r.targetId);
     const act = el.dataset.act;
-    const run = () => {
-      const now = Date.now();
-      if (act === 'dismiss') {
-        Object.assign(r, { status: 'dismissed', action: '駁回（未違規）', handledAt: now });
-      } else if (act === 'warn') {
-        Object.assign(r, { status: 'resolved', action: '已發出警告', handledAt: now });
-        target.notices.push({ text: `你的帳號因「${r.reason}」被檢舉並經管理者確認，請遵守社群規範，再次違規可能會被停權。`, at: now });
-      } else {
-        Object.assign(r, { status: 'resolved', action: '帳號停權', handledAt: now });
-        suspendUser(target);
-        // 同一帳號的其他待處理檢舉一併結案
-        db().reports.forEach(x => {
-          if (x.targetId === target.id && x.status === 'open') Object.assign(x, { status: 'resolved', action: '帳號停權（併案處理）', handledAt: now });
-        });
-      }
-      Store.save();
-      toast('檢舉已處理');
-      refresh();
-    };
-    if (act === 'suspend') confirmDialog('停權帳號', `確定要停權「${esc(target.name)}」嗎？停權後該帳號無法登入，也不會出現在搜尋結果。`, run, '停權', true);
-    else run();
+    const handle = () => run(() => Store.handleReport(r.id, act), '檢舉已處理');
+    if (act === 'suspend') confirmDialog('停權帳號', `確定要停權「${esc(target.name)}」嗎？停權後該帳號無法登入，也不會出現在搜尋結果。`, handle, '停權', true);
+    else handle();
   },
   'acct-toggle'(el) {
     const u = byId(el.dataset.id);
     if (u.status === 'active') {
-      confirmDialog('停權帳號', `確定要停權「${esc(u.name)}」嗎？`, () => { suspendUser(u); Store.save(); toast('帳號已停權'); refresh(); }, '停權', true);
+      confirmDialog('停權帳號', `確定要停權「${esc(u.name)}」嗎？`, () => run(() => Store.setUserStatus(u.id, 'suspended'), '帳號已停權'), '停權', true);
     } else {
-      u.status = 'active';
-      Store.save();
-      toast('帳號已恢復');
-      refresh();
+      run(() => Store.setUserStatus(u.id, 'active'), '帳號已恢復');
     }
   },
 };
-
-function suspendUser(u) {
-  u.status = 'suspended';
-  db().users.forEach(o => { if (o.id !== u.id) cancelPendingBetween(u.id, o.id); });
-}
 
 /* ==========================================================
  * 事件綁定
@@ -1297,7 +1261,41 @@ document.addEventListener('input', e => { if (e.target.name === 'keyword') onSea
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 
 window.addEventListener('hashchange', () => { router(); window.scrollTo(0, 0); });
-window.addEventListener('storage', () => { Store.load(); refresh(); }); // 多分頁同步
 
-Store.load();
-router();
+/* ==========================================================
+ * 即時更新：Firestore 資料變動時重新繪製
+ * 使用者正在輸入或開著對話框時先不重繪，避免打斷操作
+ * ========================================================== */
+let userEditing = false;
+let needsRender = false;
+let renderQueued = false;
+
+document.addEventListener('input', e => {
+  if (e.target.closest('form[data-form="profile"], form[data-form="privacy"], form[data-form="password"]')) userEditing = true;
+});
+document.addEventListener('change', e => {
+  if (e.target.closest('form[data-form="profile"], form[data-form="privacy"]')) userEditing = true;
+});
+
+function tryRender() {
+  if (Store.phase !== lastPhase) { refresh(); return; } // 登入狀態改變：立即切換畫面
+  const ae = document.activeElement;
+  const typing = ae && ae.matches('input:not([type=checkbox]):not([type=radio]), textarea, select');
+  if (document.querySelector('.modal-backdrop') || typing || userEditing) { needsRender = true; return; }
+  needsRender = false;
+  refresh();
+}
+
+function scheduleRender() {
+  if (renderQueued) return;
+  renderQueued = true;
+  requestAnimationFrame(() => { renderQueued = false; tryRender(); });
+}
+setInterval(() => { if (needsRender) tryRender(); }, 1000);
+
+function start() {
+  Store.onChange(scheduleRender);
+  router();
+}
+if (window.Store) start();
+else window.addEventListener('store-ready', start, { once: true });
