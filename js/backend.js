@@ -18,7 +18,7 @@ import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/fireba
 import {
   getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut,
   sendEmailVerification, sendPasswordResetEmail, updateProfile, reload, updatePassword,
-  reauthenticateWithCredential, EmailAuthProvider, connectAuthEmulator,
+  reauthenticateWithCredential, EmailAuthProvider, connectAuthEmulator, GoogleAuthProvider, signInWithPopup,
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {
   getFirestore, connectFirestoreEmulator, collection, collectionGroup, doc, query, where,
@@ -274,6 +274,12 @@ function errorText(e) {
     'auth/network-request-failed': '網路連線失敗，請確認網路後再試。',
     'auth/requires-recent-login': '為了安全，請重新登入後再試一次。',
     'auth/user-disabled': '此帳號已被停用。',
+    'auth/popup-closed-by-user': '已取消 Google 登入。',
+    'auth/cancelled-popup-request': '已取消 Google 登入。',
+    'auth/popup-blocked': '瀏覽器擋住了登入視窗，請允許此網站開啟彈出式視窗後再試一次。',
+    'auth/operation-not-allowed': '尚未在 Firebase 啟用這種登入方式，請聯絡管理者。',
+    'auth/unauthorized-domain': '此網址尚未加入 Firebase 的「已授權網域」。',
+    'auth/account-exists-with-different-credential': '此信箱已用其他方式註冊，請改用信箱密碼登入。',
     'permission-denied': '沒有權限執行此操作（可能已被封鎖或帳號狀態異常）。',
     'unavailable': '目前無法連線到伺服器，請稍後再試。',
   };
@@ -331,6 +337,16 @@ const actions = {
   login: (email, password) => wrap(async () => {
     if (!NCCU.test(email)) throw Object.assign(new Error('請使用政大信箱（@nccu.edu.tw）登入。'), { code: 'custom' });
     await signInWithEmailAndPassword(auth, email, password);
+  }),
+  /** 政大 Google 帳號登入（第一次登入即自動註冊；Google 帳號已驗證，不需驗證信） */
+  loginWithGoogle: hint => wrap(async () => {
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ hd: 'nccu.edu.tw', prompt: 'select_account', ...(hint ? { login_hint: hint } : {}) });
+    const cred = await signInWithPopup(auth, provider);
+    if (!NCCU.test(cred.user.email || '')) {
+      await signOut(auth);
+      throw Object.assign(new Error('請使用政大 Google 帳號（@nccu.edu.tw）登入。'), { code: 'custom' });
+    }
   }),
   logout: () => wrap(() => signOut(auth)),
   resetPassword: email => wrap(() => sendPasswordResetEmail(auth, email)),
@@ -474,6 +490,7 @@ window.Store = {
   get phase() { return state.phase; },
   get error() { return state.error; },
   get authUser() { return state.authUser; },
+  get isGoogleUser() { return !!state.authUser?.providerData?.some(p => p.providerId === 'google.com'); },
   get db() { return build(); },
   onChange(fn) { listeners.add(fn); },
   pairId,

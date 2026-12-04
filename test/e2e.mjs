@@ -278,7 +278,53 @@ await step('管理者帳號管理頁可看到信箱並恢復帳號', async () =>
   await expectToast(C, '已恢復');
 });
 
-console.log('\n⑤ 其他');
+console.log('\n⑤ 登入頁：政大 Google 帳號與曾經登入的帳號');
+const G = await newPage('G');
+await step('登入頁有品牌主視覺、Google 登入與曾經登入的帳號', async () => {
+  await G.goto(`${BASE}#/login`);
+  await G.waitForSelector('.auth-hero .hero-brand');
+  await G.waitForSelector('[data-action=google-login]');
+  const saved = await G.locator('.saved-acc small').allTextContents();
+  assert(saved.includes('113ex004@nccu.edu.tw') && saved.includes('admin@nccu.edu.tw'), `曾經登入：${saved}`);
+  await G.screenshot({ path: join(SHOTS, '06-login.png'), fullPage: true });
+  await G.setViewportSize({ width: 390, height: 844 });
+  await G.screenshot({ path: join(SHOTS, '07-login-mobile.png'), fullPage: true });
+  await G.setViewportSize({ width: 1280, height: 860 });
+});
+await step('非政大 Google 帳號會被拒絕', async () => {
+  await G.evaluate(() => { window.__fakeGoogle = { email: 'someone@gmail.com', name: '外校' }; });
+  await G.click('[data-action=google-login]');
+  await expectToast(G, '請使用政大 Google 帳號');
+  await G.waitForSelector('[data-action=google-login]');
+});
+await step('政大 Google 帳號免驗證信直接進入系統，且只限政大網域', async () => {
+  await G.evaluate(() => { window.__fakeGoogle = { email: '114306064@nccu.edu.tw', name: '陳同學' }; });
+  await G.click('[data-action=google-login]');
+  await G.waitForSelector('.sidebar', { timeout: 5000 });
+  assert((await G.evaluate(() => window.__lastGoogleParams.hd)) === 'nccu.edu.tw', '沒有限制網域');
+  await G.goto(`${BASE}#/settings`);
+  await G.waitForSelector('text=不需要在這裡設定');
+});
+await step('點選曾經登入的 Google 帳號可直接再登入', async () => {
+  await G.click('[data-action=logout]');
+  await G.waitForSelector('.saved-acc');
+  await G.locator('.saved-acc:has-text("114306064@nccu.edu.tw")').click();
+  await G.waitForSelector('.sidebar', { timeout: 5000 });
+  assert((await G.evaluate(() => window.__lastGoogleParams.login_hint)) === '114306064@nccu.edu.tw', '沒有帶入帳號提示');
+});
+await step('點選曾經登入的信箱帳號會帶入信箱；可從裝置移除', async () => {
+  await G.click('[data-action=logout]');
+  await G.waitForSelector('.saved-acc');
+  await G.locator('.saved-acc:has-text("113ex004@nccu.edu.tw")').click();
+  assert((await G.inputValue('form[data-form=login] [name=email]')) === '113ex004@nccu.edu.tw', '沒有帶入信箱');
+  await G.locator('li:has-text("113ex004@nccu.edu.tw") [data-action=saved-remove]').click();
+  await G.reload();
+  await G.waitForSelector('.saved-acc');
+  assert(!(await G.content()).includes('113ex004@nccu.edu.tw'), '沒有移除');
+  await G.close();
+});
+
+console.log('\n⑥ 其他');
 await step('變更密碼後可用新密碼登入', async () => {
   await A.goto(`${BASE}#/settings`);
   await A.fill('form[data-form=password] [name=current]', 'secret123');
@@ -317,7 +363,7 @@ await step('手機版版面可正常顯示', async () => {
   await A.screenshot({ path: join(SHOTS, '05-mobile.png') });
 });
 
-const realErrors = consoleErrors.filter(e => !e.includes('讀取失敗') && !e.includes('permission-denied') && !e.includes('invalid-credential'));
+const realErrors = consoleErrors.filter(e => !e.includes('讀取失敗') && !e.includes('permission-denied') && !e.includes('invalid-credential') && !e.includes('請使用政大'));
 await step('過程中沒有 JavaScript 錯誤', async () => {
   assert(!realErrors.length, realErrors.join('\n'));
 });
