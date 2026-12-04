@@ -77,3 +77,5 @@ export async function signInWithPopup(a, provider) {
   setCurrent(makeUser(pick.email));
   return { user: auth.currentUser };
 }
+export async function signInWithRedirect() { throw err('auth/operation-not-supported-in-this-environment'); }
+export async function getRedirectResult() { return null; }

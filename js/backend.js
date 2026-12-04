@@ -18,7 +18,7 @@ import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/fireba
 import {
   getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut,
   sendEmailVerification, sendPasswordResetEmail, updateProfile, reload, updatePassword,
-  reauthenticateWithCredential, EmailAuthProvider, connectAuthEmulator, GoogleAuthProvider, signInWithPopup,
+  reauthenticateWithCredential, EmailAuthProvider, connectAuthEmulator, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult,
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {
   getFirestore, connectFirestoreEmulator, collection, collectionGroup, doc, query, where,
@@ -211,6 +211,7 @@ function syncPartners() {
 }
 
 onAuthStateChanged(auth, user => { handleUser(user); });
+getRedirectResult(auth).catch(e => console.warn('Google 跳轉登入失敗：', e.code || e));
 
 /* ==========================================================
  * 組合快取：轉成畫面使用的格式（與原型的資料結構相同）
@@ -343,7 +344,17 @@ const actions = {
   loginWithGoogle: hint => wrap(async () => {
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ hd: 'g.nccu.edu.tw', prompt: 'select_account', ...(hint ? { login_hint: hint } : {}) });
-    const cred = await signInWithPopup(auth, provider);
+    let cred;
+    try {
+      cred = await signInWithPopup(auth, provider);
+    } catch (e) {
+      // 彈出視窗被擋時改用整頁跳轉登入（回來後由 getRedirectResult 處理）
+      if (e.code === 'auth/popup-blocked' || e.code === 'auth/operation-not-supported-in-this-environment') {
+        await signInWithRedirect(auth, provider);
+        return;
+      }
+      throw e;
+    }
     if (!NCCU.test(cred.user.email || '')) {
       await signOut(auth);
       throw Object.assign(new Error('請使用政大 Google 帳號（@g.nccu.edu.tw）登入。'), { code: 'custom' });

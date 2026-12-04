@@ -954,7 +954,12 @@ function router() {
   const phase = Store.phase;
 
   if (phase === 'loading') { appEl.innerHTML = viewLoading(); return; }
-  if (phase === 'error') { appEl.innerHTML = viewLoading(`無法載入資料：${Store.error}`); return; }
+  if (phase === 'error') {
+    appEl.innerHTML = `<div class="loading-screen"><p>⚠️ 無法載入資料：${esc(Store.error)}</p>
+      <p class="muted small">如果是剛建立的系統，請確認 Firebase 的 Firestore 安全規則已發布最新版本。</p>
+      <p><button class="btn primary sm" data-action="reload">重新整理</button> <button class="btn ghost sm" data-action="logout">登出</button></p></div>`;
+    return;
+  }
   if (phase === 'unverified') { appEl.innerHTML = viewVerify(); return; }
   const me = currentUser();
   if (!me) {
@@ -1160,6 +1165,7 @@ const actions = {
     el.closest('li').remove();
     if (!document.querySelector('.saved-accounts li')) document.querySelector('.saved-accounts')?.remove();
   },
+  reload() { location.reload(); },
   'resend-verify'() {
     run(() => Store.resendVerification(), '驗證信已重新寄出');
   },

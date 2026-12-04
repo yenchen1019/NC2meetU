@@ -13,6 +13,12 @@ window.FIREBASE_CONFIG = {
   appId: '1:962815759213:web:1d2024ca8a04b5f7d90064',
 };
 
+// 網站放在 Firebase Hosting（*.web.app / *.firebaseapp.com）時，讓 Google 登入頁與網站同一個網域，
+// 避免瀏覽器隔離儲存空間造成「missing initial state」錯誤
+if (/\.(web\.app|firebaseapp\.com)$/.test(location.hostname)) {
+  window.FIREBASE_CONFIG.authDomain = location.hostname;
+}
+
 /** 登入頁是否顯示示範帳號按鈕（執行 scripts/seed.mjs 建立示範資料後再打開） */
 window.SHOW_DEMO_ACCOUNTS = false;
 
