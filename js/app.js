@@ -175,7 +175,12 @@ function badgeCounts(me) {
  * UI 小元件
  * ========================================================== */
 const AVATAR_COLORS = ['#4c6ef5', '#12b886', '#f76707', '#ae3ec9', '#e64980', '#1c7ed6', '#2f9e44', '#f59f00', '#7048e8'];
+/** 頭貼只接受壓縮後的圖片資料或 Google 頭貼網址 */
+const PHOTO_RE = /^(data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+|https:\/\/lh[0-9]\.googleusercontent\.com\/[^\s"'<>]+)$/;
 function avatar(u, size = '') {
+  if (u.photo && PHOTO_RE.test(u.photo)) {
+    return `<img class="avatar ${size}" src="${esc(u.photo)}" alt="${esc(u.name)} 的頭貼" referrerpolicy="no-referrer" loading="lazy">`;
+  }
   let h = 0;
   for (const ch of u.id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return `<span class="avatar ${size}" style="background:${AVATAR_COLORS[h % AVATAR_COLORS.length]}">${esc([...u.name][0] || '?')}</span>`;
@@ -963,7 +968,19 @@ function learnRow(item = { lang: '', level: 1 }) {
 function viewProfile(me) {
   return pageHead('我的語言檔案', '這些資料會用於搜尋與媒合；可在「隱私與封鎖」設定哪些資訊公開。',
     `<a class="btn ghost sm" href="#/user-preview">👁️ 預覽公開檔案</a>`)
-    + `<form class="profile-form" data-form="profile" novalidate>
+    + `<section class="card photo-card">
+      ${avatar(me, 'lg')}
+      <div class="grow">
+        <h2>頭貼</h2>
+        <p class="muted small">建議使用清楚的正面照片或代表你的圖片，會自動裁成正方形。不當圖片可能被檢舉並由管理者移除。</p>
+        <div class="photo-actions">
+          <label class="btn soft sm">📷 上傳照片<input type="file" accept="image/*" data-action-change="photo-upload" hidden></label>
+          ${Store.googlePhoto && me.photo !== Store.googlePhoto ? '<button type="button" class="btn ghost sm" data-action="photo-google">使用 Google 頭貼</button>' : ''}
+          ${me.photo ? '<button type="button" class="btn ghost sm" data-action="photo-remove">移除頭貼</button>' : ''}
+        </div>
+      </div>
+    </section>
+    <form class="profile-form" data-form="profile" novalidate>
     <section class="card">
       <h2>基本資料</h2>
       <div class="form-grid">
@@ -1111,7 +1128,7 @@ function viewAdmin(me, tab = 'reports') {
           return `<tr><td><div class="cell-user">${avatar(u, 'sm')}${esc(u.name)}</div></td><td>${esc(u.email)}</td>
             <td>${esc(u.native.join('、'))} → ${esc(u.learning.map(x => x.lang).join('、'))}</td>
             <td>${n ? `<span class="status st-bad">${n} 次</span>` : '0'}</td><td>${statusChip(u.status)}</td>
-            <td><button class="btn ${u.status === 'active' ? 'danger' : 'ghost'} sm" data-action="acct-toggle" data-id="${u.id}">${u.status === 'active' ? '停權' : '恢復'}</button></td></tr>`;
+            <td class="nowrap">${u.photo ? `<button class="btn ghost sm" data-action="admin-remove-photo" data-id="${u.id}">移除頭貼</button> ` : ''}<button class="btn ${u.status === 'active' ? 'danger' : 'ghost'} sm" data-action="acct-toggle" data-id="${u.id}">${u.status === 'active' ? '停權' : '恢復'}</button></td></tr>`;
         }).join('')}</tbody></table></section>`;
   }
 
@@ -1540,6 +1557,16 @@ const actions = {
     if (act === 'suspend') confirmDialog('停權帳號', `確定要停權「${esc(target.name)}」嗎？停權後該帳號無法登入，也不會出現在搜尋結果。`, handle, '停權', true);
     else handle();
   },
+  'photo-google'() {
+    run(() => Store.setPhoto(Store.googlePhoto), '已換成 Google 頭貼').then(ok => { if (ok) refreshAvatarsSoon(); });
+  },
+  'photo-remove'() {
+    run(() => Store.setPhoto(''), '已移除頭貼').then(ok => { if (ok) refreshAvatarsSoon(); });
+  },
+  'admin-remove-photo'(el) {
+    const u = byId(el.dataset.id);
+    confirmDialog('移除頭貼', `確定要移除「${esc(u.name)}」的頭貼嗎？`, () => run(() => Store.adminRemovePhoto(u.id), '已移除頭貼'), '移除', true);
+  },
   'acct-toggle'(el) {
     const u = byId(el.dataset.id);
     if (u.status === 'active') {
@@ -1617,6 +1644,49 @@ document.addEventListener('change', e => {
   f.querySelector('.f-link').hidden = !online;
   f.querySelector('.f-place').hidden = online;
 });
+
+/* ---------- 頭貼：裁成正方形並壓縮成小圖（約 10–30KB），直接存在使用者資料中 ---------- */
+function compressPhoto(file, size = 192) {
+  return new Promise((resolve, reject) => {
+    if (!file.type.startsWith('image/')) return reject(new Error('請選擇圖片檔。'));
+    if (file.size > 15 * 1024 * 1024) return reject(new Error('圖片太大了，請選擇 15MB 以下的檔案。'));
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const side = Math.min(img.naturalWidth, img.naturalHeight);
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, size, size);
+      ctx.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, size, size);
+      URL.revokeObjectURL(url);
+      let q = 0.85;
+      let data = canvas.toDataURL('image/jpeg', q);
+      while (data.length > 60000 && q > 0.4) { q -= 0.1; data = canvas.toDataURL('image/jpeg', q); }
+      resolve(data);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('無法讀取這張圖片，請換一張試試（建議 JPG 或 PNG）。')); };
+    img.src = url;
+  });
+}
+document.addEventListener('change', e => {
+  if (e.target.dataset?.actionChange !== 'photo-upload') return;
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  run(async () => Store.setPhoto(await compressPhoto(file)), '頭貼已更新').then(ok => { if (ok) refreshAvatarsSoon(); });
+});
+/** 表單有未儲存的修改時頁面不會整頁重繪，這裡只更新頭貼圖片 */
+function refreshAvatarsSoon() {
+  setTimeout(() => {
+    const me = currentUser();
+    if (!me || !userEditing) return;
+    document.querySelectorAll('.photo-card .avatar, .sidebar-user .avatar').forEach(el => {
+      el.outerHTML = avatar(me, el.classList.contains('lg') ? 'lg' : 'sm');
+    });
+  }, 400);
+}
 
 /* ---------- 聊天輸入框：Enter 送出、Shift+Enter 換行（中文輸入法選字中不送出） ---------- */
 document.addEventListener('keydown', e => {
