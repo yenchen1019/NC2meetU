@@ -162,8 +162,15 @@ service cloud.firestore {
         && request.resource.data.proposerId == uid()
         && request.resource.data.participants == [uid(), request.resource.data.partnerId]
         && request.resource.data.status == 'proposed'
+        && linkOk(request.resource.data)
         && isPair(uid(), request.resource.data.partnerId)
         && !blockedEither(uid(), request.resource.data.partnerId);
+
+      // 雙方都可以補上或修改會議連結／見面地點
+      allow update: if verified() && uid() in resource.data.participants
+        && resource.data.status in ['proposed', 'confirmed']
+        && changedOnly(['link', 'place', 'updatedAt'])
+        && linkOk(request.resource.data);
 
       allow update: if verified() && changedOnly(['status', 'updatedAt']) && (
         // 對方：確認或婉拒提出的時間
@@ -175,6 +182,11 @@ service cloud.firestore {
         // 管理者停權帳號時取消
         || (isAdmin() && request.resource.data.status == 'cancelled')
       );
+    }
+
+    // 會議連結只接受 http(s) 網址
+    function linkOk(d) {
+      return !('link' in d) || d.link == '' || (d.link is string && d.link.size() <= 500 && d.link.matches('^https?://.+'));
     }
 
     // ---------- D4 檢舉紀錄 ----------

@@ -476,7 +476,7 @@ function viewHome(me) {
         ${upcoming.length ? `<ul class="list">${upcoming.slice(0, 4).map(m => {
           const o = otherOf(m, me);
           return `<li class="list-item">${avatar(o, 'sm')}<div class="grow"><strong>${esc(o.name)}</strong>
-            <small class="muted">${fmtDateLabel(m.date)} ${slotTime(m.slot)}・${esc(m.mode)}</small></div></li>`;
+            <small class="muted">${fmtDateLabel(m.date)} ${slotTime(m.slot)}・${esc(m.mode)}${m.place ? `・📍 ${esc(m.place)}` : ''}</small></div>${joinButton(m)}</li>`;
         }).join('')}</ul>` : '<p class="empty">目前沒有已確認的交流。找到語伴後即可在「交流安排」提出時間。</p>'}
       </section>
       <section class="card">
@@ -747,14 +747,41 @@ function viewInvitations(me, tab = 'received') {
 /* ==========================================================
  * 頁面：交流安排
  * ========================================================== */
+const isOnlineMode = mode => mode !== '校內面對面';
+/** 只接受 http(s) 網址，避免 javascript: 等危險連結 */
+function safeUrl(u) {
+  try {
+    const url = new URL(String(u || '').trim());
+    return ['https:', 'http:'].includes(url.protocol) ? url.href : '';
+  } catch { return ''; }
+}
+const joinButton = m => (safeUrl(m.link)
+  ? `<a class="btn primary sm" href="${esc(safeUrl(m.link))}" target="_blank" rel="noopener noreferrer">🎥 加入會議</a>` : '');
+
 function meetingRow(me, m, actions = '') {
   const o = otherOf(m, me);
+  const active = ['proposed', 'confirmed'].includes(m.status) && m.date >= todayStr();
+  const detail = isOnlineMode(m.mode)
+    ? (safeUrl(m.link) ? '' : (active ? '<span class="warn-text">尚未提供會議連結</span>' : ''))
+    : (m.place ? `📍 ${esc(m.place)}` : (active ? '<span class="warn-text">尚未決定地點</span>' : ''));
+  const editBtn = active ? `<button class="btn ghost sm" data-action="mt-edit" data-id="${m.id}">✏️ ${isOnlineMode(m.mode) ? '會議連結' : '地點'}</button>` : '';
   return `<li class="card meet">
     <div class="meet-date"><b>${fmtDateLabel(m.date)}</b><span>${slotTime(m.slot)}</span></div>
     <div class="grow"><div class="meet-who">${avatar(o, 'sm')}<a href="#/user/${o.id}"><strong>${esc(o.name)}</strong></a>${statusChip(m.status)}</div>
-      <small class="muted">${esc(m.mode)}${m.note ? `・${esc(m.note)}` : ''}・由${m.proposerId === me.id ? '你' : '對方'}提出</small></div>
-    ${actions ? `<div class="meet-actions">${actions}</div>` : ''}
+      <small class="muted">${esc(m.mode)}${detail ? `・${detail}` : ''}${m.note ? `・${esc(m.note)}` : ''}・由${m.proposerId === me.id ? '你' : '對方'}提出</small></div>
+    <div class="meet-actions">${active ? joinButton(m) : ''}${editBtn}${actions}</div>
   </li>`;
+}
+
+/** 會議連結／見面地點欄位（提出時間與修改時共用） */
+function meetingPlaceFields(mode, m = {}) {
+  const online = isOnlineMode(mode);
+  return `<label class="field wide f-link" ${online ? '' : 'hidden'}><span>會議連結（Google Meet、Zoom、Teams…）</span>
+      <span class="input-row"><input type="url" name="link" maxlength="500" value="${esc(m.link || '')}" placeholder="https://meet.google.com/xxx-xxxx-xxx">
+      <a class="btn soft sm" href="https://meet.google.com/new" target="_blank" rel="noopener noreferrer" title="在新分頁建立會議，建立後把網址複製貼回來">建立 Google Meet ↗</a></span>
+      <small class="hint">按「建立 Google Meet」會開新分頁，建立後把網址複製貼到這裡。也可以之後再補。</small></label>
+    <label class="field wide f-place" ${online ? 'hidden' : ''}><span>見面地點</span>
+      <input name="place" maxlength="60" value="${esc(m.place || '')}" placeholder="例如：達賢圖書館 1F、綜院一樓咖啡廳"></label>`;
 }
 
 function proposeForm(me, o) {
@@ -780,7 +807,8 @@ function proposeForm(me, o) {
   return `<form class="propose" data-form="propose" data-partner="${o.id}">
     <label class="field"><span>交流時間（僅列出共同時段）</span><select name="when" required>${options.map(x => `<option value="${x.value}">${x.label}</option>`).join('')}</select></label>
     <label class="field"><span>交流方式</span><select name="mode">${modeOpts}</select></label>
-    <label class="field wide"><span>地點 / 會議連結 / 備註</span><input name="note" maxlength="100" placeholder="例如：達賢圖書館 1F、Google Meet 連結、想練習的主題"></label>
+    ${meetingPlaceFields((modes.length ? modes : C.MODES)[0])}
+    <label class="field wide"><span>備註</span><input name="note" maxlength="100" placeholder="例如：想練習的主題、先中文後日文"></label>
     <button class="btn primary" type="submit">提出交流時間</button>
   </form>`;
 }
@@ -1322,14 +1350,39 @@ const forms = {
     const [slot, date] = String(fd.get('when') || '').split('|');
     if (!o || !isPartner(me, o)) return showFormError(f, '只能與已配對的語伴安排交流。');
     if (!slot || !date) return showFormError(f, '請選擇交流時間。');
-    run(() => Store.proposeMeeting(o.id, { slot, date, mode: fd.get('mode'), note: String(fd.get('note') || '').trim() }),
+    const mode = String(fd.get('mode'));
+    const rawLink = String(fd.get('link') || '').trim();
+    const link = isOnlineMode(mode) ? safeUrl(rawLink) : '';
+    if (isOnlineMode(mode) && rawLink && !link) return showFormError(f, '會議連結格式不正確，請貼上完整網址（https:// 開頭）。');
+    const place = isOnlineMode(mode) ? '' : String(fd.get('place') || '').trim();
+    run(() => Store.proposeMeeting(o.id, { slot, date, mode, link, place, note: String(fd.get('note') || '').trim() }),
       `已向 ${o.name} 提出交流時間，等待對方確認`, f);
+  },
+
+  'meeting-edit'(f, fd) {
+    const m = db().meetings.find(x => x.id === f.dataset.id);
+    if (!m) return;
+    const rawLink = String(fd.get('link') || '').trim();
+    const link = isOnlineMode(m.mode) ? safeUrl(rawLink) : (m.link || '');
+    if (isOnlineMode(m.mode) && rawLink && !link) return showFormError(f, '會議連結格式不正確，請貼上完整網址（https:// 開頭）。');
+    const place = isOnlineMode(m.mode) ? (m.place || '') : String(fd.get('place') || '').trim();
+    run(() => Store.updateMeetingDetails(m.id, { link, place }), '已更新，對方也會看到', f).then(ok => { if (ok) closeModal(); });
   },
 };
 
 /* ==========================================================
  * 按鈕動作
  * ========================================================== */
+function openMeetingEdit(m) {
+  const o = otherOf(m, currentUser());
+  openModal(isOnlineMode(m.mode) ? '🎥 會議連結' : '📍 見面地點', `
+    <p class="muted">${fmtDateLabel(m.date)} ${slotTime(m.slot)}・與 ${esc(o.name)}・${esc(m.mode)}</p>
+    <form data-form="meeting-edit" data-id="${m.id}" novalidate>
+      ${meetingPlaceFields(m.mode, m)}
+      <div class="modal-actions"><button type="button" class="btn ghost" data-action="close-modal">取消</button><button class="btn primary" type="submit">儲存</button></div>
+    </form>`);
+}
+
 function updateMeeting(id, status, msg) {
   if (!db().meetings.some(x => x.id === id)) return;
   run(() => Store.setMeetingStatus(id, status), msg);
@@ -1442,6 +1495,10 @@ const actions = {
   },
 
   /* ----- 交流安排 ----- */
+  'mt-edit'(el) {
+    const m = db().meetings.find(x => x.id === el.dataset.id);
+    if (m) openMeetingEdit(m);
+  },
   'mt-confirm'(el) {
     const me = currentUser();
     const m = db().meetings.find(x => x.id === el.dataset.id);
@@ -1550,6 +1607,15 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', e => {
   if (e.target.closest('form[data-form="profile"], form[data-form="privacy"]')) userEditing = true;
+});
+
+/* ---------- 提出交流時間：依交流方式切換「會議連結／見面地點」 ---------- */
+document.addEventListener('change', e => {
+  if (!e.target.matches('form[data-form="propose"] select[name="mode"]')) return;
+  const f = e.target.form;
+  const online = isOnlineMode(e.target.value);
+  f.querySelector('.f-link').hidden = !online;
+  f.querySelector('.f-place').hidden = online;
 });
 
 /* ---------- 聊天輸入框：Enter 送出、Shift+Enter 換行（中文輸入法選字中不送出） ---------- */

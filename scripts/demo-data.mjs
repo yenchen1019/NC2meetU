@@ -196,7 +196,10 @@ export function buildDemo() {
     };
   };
   meet('mt_seed1', 'u_ming', 'u_yuki', '0-h19', 0, '校內面對面', '綜院一樓咖啡廳，先中文 30 分鐘、日文 30 分鐘', 'confirmed', now - 50 * H, now - 48 * H);
-  meet('mt_seed2', 'u_yuki', 'u_ming', '2-h19', 2, '線上視訊', 'Google Meet，想練習點餐與問路的對話', 'proposed', now - 3 * H);
+  meet('mt_seed2', 'u_yuki', 'u_ming', '2-h19', 2, '線上視訊', '想練習點餐與問路的對話', 'proposed', now - 3 * H);
+  docs['meetings/mt_seed1'].place = '綜院一樓咖啡廳';
+  docs['meetings/mt_seed1'].note = '先中文 30 分鐘、日文 30 分鐘';
+  docs['meetings/mt_seed2'].link = 'https://meet.google.com/abc-defg-hij';
 
   docs['reports/rp_seed1'] = {
     reporterId: 'u_anna', targetId: 'u_kevin', reason: '廣告或詐騙',
