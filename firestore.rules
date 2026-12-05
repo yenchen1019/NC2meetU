@@ -167,10 +167,11 @@ service cloud.firestore {
         && isPair(uid(), request.resource.data.partnerId)
         && !blockedEither(uid(), request.resource.data.partnerId);
 
-      // 雙方都可以補上或修改會議連結／見面地點
+      // 雙方都可以修改交流方式，並補上或修改會議連結／見面地點
       allow update: if verified() && uid() in resource.data.participants
         && resource.data.status in ['proposed', 'confirmed']
-        && changedOnly(['link', 'place', 'updatedAt'])
+        && changedOnly(['mode', 'link', 'place', 'updatedAt'])
+        && request.resource.data.mode in ['線上視訊', '線上文字', '校內面對面']
         && linkOk(request.resource.data);
 
       allow update: if verified() && changedOnly(['status', 'updatedAt']) && (
