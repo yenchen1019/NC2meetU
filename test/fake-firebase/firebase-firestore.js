@@ -36,7 +36,14 @@ export function doc(base, ...segs) {
 export const collection = (fs, ...segs) => collRef(segs.join('/'));
 export const collectionGroup = (fs, id) => ({ type: 'group', id });
 export const where = (field, op, value) => ({ field, op, value });
-export const query = (base, ...wheres) => ({ type: 'query', base, wheres });
+export const orderBy = (field, dir = 'asc') => ({ orderBy: field, dir });
+export const limit = n => ({ limit: n });
+export const query = (base, ...cs) => ({
+  type: 'query', base,
+  wheres: cs.filter(c => c.op),
+  order: cs.find(c => c.orderBy),
+  max: cs.find(c => c.limit)?.limit,
+});
 export const arrayUnion = (...values) => ({ __op: 'arrayUnion', values });
 
 const clone = v => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
@@ -48,7 +55,7 @@ const docSnap = path => ({
 function runQuery(target) {
   const base = target.type === 'query' ? target.base : target;
   const wheres = target.type === 'query' ? target.wheres : [];
-  return Object.keys(data).filter(p => {
+  let list = Object.keys(data).filter(p => {
     const segs = p.split('/');
     if (segs.length % 2) return false;
     const parent = segs.slice(0, -1).join('/');
@@ -61,6 +68,12 @@ function runQuery(target) {
       throw new Error('unsupported op ' + w.op);
     });
   }).sort();
+  if (target.order) {
+    const f = target.order.orderBy, k = target.order.dir === 'desc' ? -1 : 1;
+    list.sort((a, b) => (data[a][f] > data[b][f] ? k : data[a][f] < data[b][f] ? -k : 0));
+  }
+  if (target.max) list = list.slice(0, target.max);
+  return list;
 }
 
 function evaluate(l) {
@@ -107,6 +120,9 @@ function applyFields(base, fields) {
       const arr = Array.isArray(out[k]) ? [...out[k]] : [];
       v.values.forEach(x => { if (!arr.some(y => JSON.stringify(y) === JSON.stringify(x))) arr.push(x); });
       out[k] = arr;
+    } else if (k.includes('.')) {
+      const [a, b] = k.split('.');
+      out[a] = { ...(out[a] || {}), [b]: clone(v) };
     } else out[k] = clone(v);
   });
   return out;

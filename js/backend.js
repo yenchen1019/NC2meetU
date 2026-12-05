@@ -7,6 +7,7 @@
  *                         users/{uid}/shared/info （聯絡方式與完整資料：本人、語伴與管理者可讀）
  *                         blocks/{封鎖者_被封鎖者}
  *   D2 學伴邀請          invitations/{id}、pairs/{uidA_uidB}（配對成功的語伴關係）
+ *                         pairs/{uidA_uidB}/messages/{id}（語伴聊天訊息：只有雙方可讀寫）
  *   D3 交流安排          meetings/{id}
  *   D4 檢舉紀錄          reports/{id}
  *
@@ -22,7 +23,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {
   getFirestore, connectFirestoreEmulator, collection, collectionGroup, doc, query, where,
-  onSnapshot, getDoc, setDoc, updateDoc, deleteDoc, writeBatch, arrayUnion,
+  onSnapshot, getDoc, setDoc, updateDoc, deleteDoc, writeBatch, arrayUnion, orderBy, limit,
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
 const cfg = window.FIREBASE_CONFIG || {};
@@ -47,6 +48,7 @@ const state = { phase: 'loading', authUser: null, isAdmin: false };
 let raw = null;
 let unsubs = [];
 let partnerUnsubs = new Map();
+let chat = null; // 目前開啟的聊天室 { pid, messages, unsub }
 let built = null;
 const listeners = new Set();
 
@@ -67,6 +69,7 @@ function emit() {
 }
 
 function teardown() {
+  closeChat();
   unsubs.forEach(u => u());
   partnerUnsubs.forEach(u => u());
   unsubs = [];
@@ -208,6 +211,26 @@ function syncPartners() {
       emit();
     }, () => {}));
   });
+}
+
+/* ---------- 聊天室：只監聽目前開啟的那一個 ---------- */
+function openChat(pid) {
+  if (chat?.pid === pid) return;
+  closeChat();
+  chat = { pid, messages: null, unsub: null };
+  const q = query(collection(fs, 'pairs', pid, 'messages'), orderBy('createdAt', 'desc'), limit(300));
+  chat.unsub = onSnapshot(q, s => {
+    if (!chat || chat.pid !== pid) return;
+    chat.messages = s.docs.map(d => ({ ...d.data(), id: d.id })).sort((a, b) => a.createdAt - b.createdAt);
+    emit();
+  }, err => {
+    console.warn('[chat] 讀取失敗：', err.code || err);
+    if (chat && chat.pid === pid) { chat.messages = []; chat.error = true; emit(); }
+  });
+}
+function closeChat() {
+  if (chat?.unsub) chat.unsub();
+  chat = null;
 }
 
 onAuthStateChanged(auth, user => { handleUser(user); });
@@ -432,6 +455,17 @@ const actions = {
   rejectInvite: (invId, reply) => wrap(() => updateDoc(doc(fs, 'invitations', invId), { status: 'rejected', reply, updatedAt: now() })),
   cancelInvite: invId => wrap(() => updateDoc(doc(fs, 'invitations', invId), { status: 'cancelled', updatedAt: now() })),
 
+  /* ----- 語伴聊天 ----- */
+  sendMessage: (otherId, text) => wrap(async () => {
+    const pid = pairId(meId(), otherId);
+    const t = now();
+    const batch = writeBatch(fs);
+    batch.set(doc(collection(fs, 'pairs', pid, 'messages')), { senderId: meId(), text, createdAt: t });
+    batch.update(doc(fs, 'pairs', pid), { lastMessageAt: t, lastSenderId: meId(), [`lastRead.${meId()}`]: t });
+    await batch.commit();
+  }),
+  markChatRead: pid => wrap(() => updateDoc(doc(fs, 'pairs', pid), { [`lastRead.${meId()}`]: now() })),
+
   /* ----- 交流安排 ----- */
   proposeMeeting: (partnerId, { slot, date, mode, note }) => wrap(async () => {
     const t = now();
@@ -506,6 +540,11 @@ window.Store = {
   get isGoogleUser() { return !!state.authUser?.providerData?.some(p => p.providerId === 'google.com'); },
   get db() { return build(); },
   onChange(fn) { listeners.add(fn); },
+  openChat,
+  closeChat,
+  /** 目前開啟聊天室的訊息；尚未載入時為 null */
+  chatMessages(pid) { return chat?.pid === pid ? chat.messages : null; },
+  chatError(pid) { return chat?.pid === pid && !!chat.error; },
   pairId,
   ...actions,
 };

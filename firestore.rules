@@ -125,6 +125,25 @@ service cloud.firestore {
     match /pairs/{pid} {
       allow read: if verified() && (uid() in resource.data.members || isAdmin());
       allow create: if isActive() && pairCreateOk(pid);
+      // 雙方可更新「最後訊息時間」與「已讀時間」（不含訊息內容，管理者也看不到聊天內容）
+      allow update: if verified() && uid() in resource.data.members
+        && changedOnly(['lastMessageAt', 'lastSenderId', 'lastRead']);
+
+      // 語伴聊天：只有配對雙方可讀寫，未封鎖才能傳送；訊息送出後不可修改
+      match /messages/{msgId} {
+        allow read: if verified() && uid() in pairMembers(pid);
+        allow create: if isActive()
+          && uid() in pairMembers(pid)
+          && !blockedEither(pairMembers(pid)[0], pairMembers(pid)[1])
+          && request.resource.data.senderId == uid()
+          && request.resource.data.keys().hasOnly(['senderId', 'text', 'createdAt'])
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 1000;
+      }
+    }
+    function pairMembers(pid) {
+      return get(/databases/$(database)/documents/pairs/$(pid)).data.members;
     }
     function pairCreateOk(pid) {
       let inv = getAfter(/databases/$(database)/documents/invitations/$(request.resource.data.invitationId)).data;
