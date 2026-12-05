@@ -309,6 +309,22 @@ await step('交流確認後可修改見面地點，對方即時看到', async ()
   await B.goto(`${BASE}#/schedule`);
   await B.waitForSelector('text=📍 綜院一樓咖啡廳', { timeout: 5000 });
 });
+await step('雙方都只偏好面對面時，仍可選線上視訊並看到建立 Meet 按鈕；已確認的交流可改成線上', async () => {
+  await A.goto(`${BASE}#/schedule`);
+  const f = A.locator('form[data-form=propose]').first();
+  const opts = await f.locator('[name=mode] option').allTextContents();
+  assert(opts.length === 3 && opts[0].includes('雙方都偏好') && opts.some(o => o.startsWith('線上視訊')), `選項：${opts}`);
+  await f.locator('[name=mode]').selectOption('線上視訊');
+  assert(await f.locator('a[href="https://meet.google.com/new"]').isVisible(), '看不到建立 Google Meet 按鈕');
+  // 把已確認的面對面交流改成線上，並附上連結；對方即時看到加入會議
+  await A.locator('.meet [data-action=mt-edit]').first().click();
+  await A.selectOption('form[data-form=meeting-edit] [name=mode]', '線上視訊');
+  await A.fill('form[data-form=meeting-edit] [name=link]', 'https://meet.google.com/xyz-abcd-efg');
+  await A.click('form[data-form=meeting-edit] button[type=submit]');
+  await expectToast(A, '已更新');
+  await B.goto(`${BASE}#/schedule`);
+  await B.waitForSelector('.meet a[href="https://meet.google.com/xyz-abcd-efg"]', { timeout: 5000 });
+});
 await step('線上視訊：可貼 Meet 連結（拒絕不合法網址），確認後出現「加入會議」', async () => {
   const M = await newPage('M2');
   await login(M, '111356001@nccu.edu.tw', 'demo123');
