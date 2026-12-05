@@ -18,6 +18,13 @@ function nextDateForDay(day) {
 
 const pairId = (a, b) => (a < b ? `${a}_${b}` : `${b}_${a}`);
 
+// 時段一小時一格（代碼：星期-h開始小時）。下方人物資料沿用兩小時區段的寫法，再展開成小時
+const BLOCK_START = [9, 11, 13, 15, 17, 19];
+const hours = blocks => blocks.flatMap(b => {
+  const [d, s] = b.split('-').map(Number);
+  return [`${d}-h${BLOCK_START[s]}`, `${d}-h${BLOCK_START[s] + 1}`];
+});
+
 const PEOPLE = [
   { uid: 'u_admin', role: 'admin', name: '平台管理者', email: 'admin@nccu.edu.tw', password: 'admin123' },
   {
@@ -149,7 +156,7 @@ export function buildDemo() {
       learning: p.learning || [],
       goals: p.goals || [],
       modes: p.modes || [],
-      availability: p.availability || [],
+      availability: hours(p.availability || []),
       privacy,
       createdAt: now - (30 - i) * 24 * H,
     };
@@ -158,7 +165,7 @@ export function buildDemo() {
       contact: p.contact || '',
       department: p.department || '',
       bio: p.bio || '',
-      availability: p.availability || [],
+      availability: hours(p.availability || []),
     };
   });
 
@@ -188,8 +195,8 @@ export function buildDemo() {
       mode, note, status, createdAt, updatedAt,
     };
   };
-  meet('mt_seed1', 'u_ming', 'u_yuki', '0-5', 0, '校內面對面', '綜院一樓咖啡廳，先中文 30 分鐘、日文 30 分鐘', 'confirmed', now - 50 * H, now - 48 * H);
-  meet('mt_seed2', 'u_yuki', 'u_ming', '2-5', 2, '線上視訊', 'Google Meet，想練習點餐與問路的對話', 'proposed', now - 3 * H);
+  meet('mt_seed1', 'u_ming', 'u_yuki', '0-h19', 0, '校內面對面', '綜院一樓咖啡廳，先中文 30 分鐘、日文 30 分鐘', 'confirmed', now - 50 * H, now - 48 * H);
+  meet('mt_seed2', 'u_yuki', 'u_ming', '2-h19', 2, '線上視訊', 'Google Meet，想練習點餐與問路的對話', 'proposed', now - 3 * H);
 
   docs['reports/rp_seed1'] = {
     reporterId: 'u_anna', targetId: 'u_kevin', reason: '廣告或詐騙',

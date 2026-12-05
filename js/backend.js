@@ -242,6 +242,7 @@ function build() {
       u.email = pv.email || '';
       u.notices = pv.notices || [];
     }
+    u.availability = normalizeSlots(u.availability); // 舊版兩小時一格自動換算
     u.blocked = id === me ? myBlocked : (raw.blockedMe.has(id) ? [me] : []);
     return u;
   });
