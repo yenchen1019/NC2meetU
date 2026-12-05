@@ -153,8 +153,18 @@ function upcomingMeetings(me) {
     .sort((a, b) => a.date.localeCompare(b.date) || parseSlot(a.slot)[1] - parseSlot(b.slot)[1]);
 }
 
+/** 與某位語伴的聊天紀錄狀態（配對文件上的最後訊息時間與已讀時間） */
+function chatInfo(me, o) {
+  const pid = Store.pairId(me.id, o.id);
+  const pair = db().pairs.find(p => p.id === pid);
+  const last = pair?.lastMessageAt || 0;
+  const read = pair?.lastRead?.[me.id] || 0;
+  return { pid, pair, last, unread: !!pair && last > read && pair.lastSenderId !== me.id };
+}
+
 function badgeCounts(me) {
   return {
+    chat: me.role === 'admin' ? 0 : partnersOf(me).filter(o => chatInfo(me, o).unread).length,
     inv: db().invitations.filter(i => i.toId === me.id && i.status === 'pending' && byId(i.fromId)?.status === 'active').length,
     meet: myMeetings(me).filter(m => m.status === 'proposed' && m.partnerId === me.id).length,
     reports: db().reports.filter(r => r.status === 'open').length,
@@ -272,18 +282,21 @@ function showFormError(form, msg) {
 /* ==========================================================
  * 版面外框
  * ========================================================== */
-function shell(me, active, content) {
+function navHtml(me, active) {
   const b = badgeCounts(me);
   const nav = me.role === 'admin'
     ? [['admin', '檢舉處理', '🛡️', b.reports], ['admin/accounts', '帳號管理', '👥', 0]]
     : [['home', '首頁', '🏠', 0], ['search', '搜尋學伴', '🔍', 0], ['invitations', '邀請管理', '✉️', b.inv],
-      ['schedule', '交流安排', '📅', b.meet], ['profile', '我的語言檔案', '👤', 0], ['settings', '隱私與封鎖', '🔒', 0]];
+      ['chat', '聊天', '💬', b.chat], ['schedule', '交流安排', '📅', b.meet], ['profile', '我的語言檔案', '👤', 0], ['settings', '隱私與封鎖', '🔒', 0]];
+  return nav.map(([r, label, icon, n]) => `
+        <a href="#/${r}" class="${active === r ? 'active' : ''}"><span class="nav-icon">${icon}</span><span>${label}</span>${n ? `<span class="badge">${n}</span>` : ''}</a>`).join('');
+}
+
+function shell(me, active, content) {
   return `<div class="layout">
     <aside class="sidebar">
       <a class="brand" href="#/${me.role === 'admin' ? 'admin' : 'home'}"><span class="brand-logo">語</span><span>政在找語伴<small>NC²meetU</small></span></a>
-      <nav>${nav.map(([r, label, icon, n]) => `
-        <a href="#/${r}" class="${active === r ? 'active' : ''}"><span class="nav-icon">${icon}</span><span>${label}</span>${n ? `<span class="badge">${n}</span>` : ''}</a>`).join('')}
-      </nav>
+      <nav id="side-nav" data-active="${active}">${navHtml(me, active)}</nav>
       <div class="sidebar-user">
         ${avatar(me, 'sm')}<div><strong>${esc(me.name)}</strong><small>${esc(me.email)}</small></div>
         <button class="icon-btn" data-action="logout" title="登出" aria-label="登出">⎋</button>
@@ -524,7 +537,7 @@ function runSearch(me) {
 
 function relationButton(me, o) {
   const r = relation(me, o);
-  if (r.state === 'partner') return '<a class="btn soft sm" href="#/schedule">📅 安排交流</a>';
+  if (r.state === 'partner') return `<a class="btn primary sm" href="#/chat/${o.id}">💬 聊天</a><a class="btn soft sm" href="#/schedule">📅 安排交流</a>`;
   if (r.state === 'sent') return '<button class="btn sm" disabled>已送出邀請</button>';
   if (r.state === 'received') return '<a class="btn soft sm" href="#/invitations">回覆對方邀請</a>';
   return `<button class="btn primary sm" data-action="open-invite" data-id="${o.id}">送出學伴邀請</button>`;
@@ -796,11 +809,116 @@ function viewSchedule(me) {
         return `<details class="card partner" ${partners.length === 1 ? 'open' : ''}>
           <summary>${avatar(o, 'sm')}<div class="grow"><strong>${esc(o.name)}</strong>
             <small class="muted">母語 ${esc(o.native.join('、'))}・${common.length} 小時共同時段・聯絡方式：${esc(o.contact) || '未填寫'}</small></div><span class="chev">▾</span></summary>
-          <div class="partner-body">${availCompare(me.availability, o.availability)}${proposeForm(me, o)}</div>
+          <div class="partner-body"><p><a class="btn soft sm" href="#/chat/${o.id}">💬 和 ${esc(o.name)} 聊天</a></p>${availCompare(me.availability, o.availability)}${proposeForm(me, o)}</div>
         </details>`;
       }).join('') : '<div class="card empty">還沒有配對成功的語伴。<a href="#/search">去搜尋學伴</a>，對方接受邀請後就能在這裡安排交流。</div>'}
     </section>`
     + (history.length ? `<details class="card history"><summary>📁 歷史紀錄（${history.length}）</summary><ul class="meet-list">${history.map(m => meetingRow(me, m)).join('')}</ul></details>` : '');
+}
+
+/* ==========================================================
+ * 頁面：聊天（配對成功的語伴之間）
+ * ========================================================== */
+const fmtClock = t => { const d = new Date(t); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+function fmtChatDay(t) {
+  const d = new Date(t);
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const diff = Math.round((today - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 86400000);
+  if (diff === 0) return '今天';
+  if (diff === 1) return '昨天';
+  return `${d.getMonth() + 1}/${d.getDate()}（${'日一二三四五六'[d.getDay()]}）`;
+}
+
+function chatListHtml(me, activeId) {
+  const partners = partnersOf(me)
+    .map(o => ({ o, info: chatInfo(me, o) }))
+    .sort((a, b) => b.info.last - a.info.last);
+  if (!partners.length) return '<div class="empty">還沒有語伴。<a href="#/search">去搜尋學伴</a>，配對成功後就能聊天。</div>';
+  return partners.map(({ o, info }) => `
+    <a class="chat-item ${o.id === activeId ? 'active' : ''}" href="#/chat/${o.id}">
+      ${avatar(o, 'sm')}
+      <span class="grow"><strong>${esc(o.name)}</strong><small class="muted">${info.last ? `${fmtChatDay(info.last)} ${fmtClock(info.last)}` : '還沒有訊息'}</small></span>
+      ${info.unread ? '<span class="dot" aria-label="有未讀訊息"></span>' : ''}
+    </a>`).join('');
+}
+
+function chatMessagesHtml(me, o) {
+  const pid = Store.pairId(me.id, o.id);
+  const msgs = Store.chatMessages(pid);
+  if (Store.chatError(pid)) return '<p class="empty">無法讀取聊天紀錄，請重新整理後再試。</p>';
+  if (msgs === null) return '<p class="empty"><span class="spinner sm"></span></p>';
+  if (!msgs.length) {
+    return `<div class="chat-empty">👋 你和 ${esc(o.name)} 已經配對成功！<br>打聲招呼，約個時間開始語言交換吧。</div>`;
+  }
+  let lastDay = '';
+  return msgs.map(m => {
+    const day = fmtChatDay(m.createdAt);
+    const sep = day !== lastDay ? `<div class="chat-day"><span>${day}</span></div>` : '';
+    lastDay = day;
+    const mine = m.senderId === me.id;
+    return `${sep}<div class="msg ${mine ? 'mine' : 'theirs'}"><div class="bubble">${esc(m.text).replace(/\n/g, '<br>')}</div><time>${fmtClock(m.createdAt)}</time></div>`;
+  }).join('');
+}
+
+function viewChat(me, otherId) {
+  const o = otherId && byId(otherId);
+  const ok = o && partnersOf(me).some(p => p.id === o.id);
+  let conv;
+  if (otherId && !ok) {
+    conv = '<div class="chat-placeholder">只能和配對成功的語伴聊天。<br><a href="#/chat">返回聊天列表</a></div>';
+  } else if (!o) {
+    conv = '<div class="chat-placeholder">💬 選擇一位語伴開始聊天</div>';
+  } else {
+    Store.openChat(Store.pairId(me.id, o.id));
+    conv = `<header class="chat-head">
+        <a class="link-btn chat-back" href="#/chat" aria-label="返回聊天列表">←</a>
+        ${avatar(o, 'sm')}<a class="grow" href="#/user/${o.id}"><strong>${esc(o.name)}</strong><small class="muted">母語 ${esc(o.native.join('、') || '未填寫')}</small></a>
+        <a class="btn soft sm" href="#/schedule">📅 安排交流</a>
+        <button class="icon-btn" data-action="open-report" data-id="${o.id}" title="檢舉" aria-label="檢舉">🚩</button>
+      </header>
+      <div class="chat-messages" id="chat-messages">${chatMessagesHtml(me, o)}</div>
+      <form class="chat-form" data-form="chat" data-id="${o.id}">
+        <textarea name="text" rows="1" maxlength="1000" placeholder="輸入訊息…" title="Enter 送出，Shift+Enter 換行" aria-label="訊息"></textarea>
+        <button class="btn primary" type="submit">送出</button>
+      </form>`;
+  }
+  return `<div class="chat-layout ${ok ? 'has-conv' : ''}">
+    <aside class="card chat-list"><h2>聊天</h2><div id="chat-list">${chatListHtml(me, ok ? o.id : null)}</div>
+      <p class="hint">聊天內容只有你和語伴看得到。請勿在聊天中分享密碼或金融資訊。</p></aside>
+    <section class="card chat-conv">${conv}</section>
+  </div>`;
+}
+
+/** 聊天頁繪製後：捲到最新訊息、標記已讀 */
+function afterChatRender(me, otherId, keepScroll = false) {
+  const box = document.getElementById('chat-messages');
+  if (box && !keepScroll) box.scrollTop = box.scrollHeight;
+  const o = otherId && byId(otherId);
+  if (!o || !partnersOf(me).some(p => p.id === o.id)) return;
+  const info = chatInfo(me, o);
+  if (info.unread && document.visibilityState === 'visible' && Store.chatMessages(info.pid)) {
+    Store.markChatRead(info.pid).catch(() => {});
+  }
+}
+
+/** 聊天頁的局部更新：不重繪輸入框，打字到一半也能看到新訊息 */
+function refreshChatPartial() {
+  const me = currentUser();
+  const box = document.getElementById('chat-messages');
+  const [name, param] = location.hash.replace(/^#\/?/, '').split('/');
+  if (!me || name !== 'chat') return false;
+  const nav = document.getElementById('side-nav');
+  if (nav) nav.innerHTML = navHtml(me, nav.dataset.active);
+  const list = document.getElementById('chat-list');
+  const o = param && byId(param);
+  if (list) list.innerHTML = chatListHtml(me, o ? o.id : null);
+  if (box && o) {
+    const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+    box.innerHTML = chatMessagesHtml(me, o);
+    if (nearBottom) box.scrollTop = box.scrollHeight;
+    afterChatRender(me, param, true);
+  }
+  return true;
 }
 
 /* ==========================================================
@@ -1007,12 +1125,15 @@ function router() {
       'user-preview': () => viewPreview(me),
       invitations: () => viewInvitations(me, param),
       schedule: () => viewSchedule(me),
+      chat: () => viewChat(me, param),
       profile: () => viewProfile(me),
       settings: () => viewSettings(me),
     };
     if (!views[name]) { location.replace('#/home'); return; }
+    if (name !== 'chat') Store.closeChat();
     const active = { user: 'search', 'user-preview': 'profile' }[name] || name;
     appEl.innerHTML = shell(me, active, views[name]());
+    if (name === 'chat') afterChatRender(me, param);
   }
 }
 
@@ -1027,6 +1148,18 @@ function refresh() {
  * 表單處理
  * ========================================================== */
 const forms = {
+  chat(f, fd) {
+    const text = String(fd.get('text') || '').trim();
+    if (!text) return;
+    const ta = f.querySelector('textarea');
+    ta.value = '';
+    ta.style.height = '';
+    run(() => Store.sendMessage(f.dataset.id, text)).then(ok => {
+      if (!ok && !ta.value) ta.value = text; // 送出失敗時把文字放回去
+    });
+    ta.focus();
+  },
+
   search(f) {
     readSearchForm(f);
     const me = currentUser();
@@ -1369,6 +1502,20 @@ document.addEventListener('change', e => {
   if (e.target.closest('form[data-form="profile"], form[data-form="privacy"]')) userEditing = true;
 });
 
+/* ---------- 聊天輸入框：Enter 送出、Shift+Enter 換行（中文輸入法選字中不送出） ---------- */
+document.addEventListener('keydown', e => {
+  const ta = e.target.closest?.('form[data-form="chat"] textarea');
+  if (!ta || e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+  e.preventDefault();
+  ta.form.requestSubmit();
+});
+document.addEventListener('input', e => {
+  const ta = e.target.closest?.('form[data-form="chat"] textarea');
+  if (!ta) return;
+  ta.style.height = 'auto';
+  ta.style.height = `${Math.min(ta.scrollHeight, 140)}px`;
+});
+
 /* ---------- 時段表：用滑鼠拖曳一次選取多格（觸控螢幕維持點一下切換） ---------- */
 let paintValue = null;
 let suppressCellClick = false;
@@ -1396,6 +1543,7 @@ document.addEventListener('click', e => {
 
 function tryRender() {
   if (Store.phase !== lastPhase) { refresh(); return; } // 登入狀態改變：立即切換畫面
+  if (!document.querySelector('.modal-backdrop') && document.getElementById('chat-list') && refreshChatPartial()) { needsRender = false; return; }
   const ae = document.activeElement;
   const typing = ae && ae.matches('input:not([type=checkbox]):not([type=radio]), textarea, select');
   if (document.querySelector('.modal-backdrop') || typing || userEditing) { needsRender = true; return; }

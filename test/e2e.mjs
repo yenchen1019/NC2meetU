@@ -221,6 +221,40 @@ await step('配對後雙方都能看到彼此聯絡方式', async () => {
   await B.goto(`${BASE}#/user/${await A.evaluate(() => Store.authUser.uid)}`);
   await B.waitForSelector('text=swim_nccu', { timeout: 5000 });
 });
+await step('語伴聊天：A 傳訊息，B 即時看到未讀並回覆；A 打字中也收得到', async () => {
+  await A.goto(`${BASE}#/chat/u_minjun`);
+  await A.waitForSelector('text=已經配對成功');
+  await A.fill('form[data-form=chat] textarea', '안녕하세요！我想練韓文會話～');
+  await A.press('form[data-form=chat] textarea', 'Enter');
+  await A.waitForSelector('.msg.mine:has-text("안녕하세요")');
+  // B：側邊欄出現未讀
+  await B.goto(`${BASE}#/home`);
+  await B.waitForSelector('#side-nav a[href="#/chat"] .badge', { timeout: 5000 });
+  await B.click('#side-nav a[href="#/chat"]');
+  await B.waitForSelector('.chat-item .dot');
+  await B.click('.chat-item:has-text("申同學")');
+  await B.waitForSelector('.msg.theirs:has-text("안녕하세요")');
+  await B.waitForSelector('#side-nav a[href="#/chat"] .badge', { state: 'detached', timeout: 5000 });
+  // A 正在輸入（輸入框有焦點、有未送出的字）時，B 回覆
+  await A.fill('form[data-form=chat] textarea', '打到一半');
+  await A.focus('form[data-form=chat] textarea');
+  await B.fill('form[data-form=chat] textarea', '반가워요! 第一行\n第二行');
+  await B.click('form[data-form=chat] button[type=submit]');
+  await A.waitForSelector('.msg.theirs:has-text("반가워요")', { timeout: 5000 });
+  assert((await A.inputValue('form[data-form=chat] textarea')) === '打到一半', '輸入中的文字被清掉');
+  assert(await A.locator('.msg.theirs .bubble br').count() === 1, '換行沒有保留');
+  await A.screenshot({ path: join(SHOTS, '08-chat.png') });
+  await A.fill('form[data-form=chat] textarea', '');
+});
+await step('不能和非語伴聊天；HTML 不會被執行', async () => {
+  await A.goto(`${BASE}#/chat/u_kevin`);
+  await A.waitForSelector('text=只能和配對成功的語伴聊天');
+  await A.goto(`${BASE}#/chat/u_minjun`);
+  await A.fill('form[data-form=chat] textarea', '<img src=x onerror="window.__xss=1">');
+  await A.press('form[data-form=chat] textarea', 'Enter');
+  await A.waitForSelector('.msg.mine:has-text("<img")');
+  assert(!(await A.evaluate(() => window.__xss)), '訊息中的 HTML 被執行了');
+});
 await step('A 提出共同時段，B 即時收到並確認', async () => {
   await A.goto(`${BASE}#/schedule`);
   await A.waitForSelector('form[data-form=propose]');
@@ -393,6 +427,9 @@ await step('手機版版面可正常顯示', async () => {
   await A.goto(`${BASE}#/search`);
   await A.waitForSelector('.cand');
   await A.screenshot({ path: join(SHOTS, '05-mobile.png') });
+  await A.goto(`${BASE}#/chat/u_minjun`);
+  await A.waitForSelector('.msg');
+  await A.screenshot({ path: join(SHOTS, '09-chat-mobile.png') });
 });
 
 const realErrors = consoleErrors.filter(e => !e.includes('讀取失敗') && !e.includes('permission-denied') && !e.includes('invalid-credential') && !e.includes('請使用政大'));
