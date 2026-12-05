@@ -258,7 +258,10 @@ await step('不能和非語伴聊天；HTML 不會被執行', async () => {
 await step('A 提出共同時段，B 即時收到並確認', async () => {
   await A.goto(`${BASE}#/schedule`);
   await A.waitForSelector('form[data-form=propose]');
-  await A.fill('form[data-form=propose] [name=note]', '道藩樓 1F，先韓文後中文');
+  assert(await A.isVisible('form[data-form=propose] [name=place]'), '面對面應顯示見面地點欄位');
+  assert(!(await A.isVisible('form[data-form=propose] [name=link]')), '面對面不應顯示會議連結');
+  await A.fill('form[data-form=propose] [name=place]', '道藩樓 1F');
+  await A.fill('form[data-form=propose] [name=note]', '先韓文後中文');
   await A.click('form[data-form=propose] button[type=submit]');
   await expectToast(A, '等待對方確認');
   await B.goto(`${BASE}#/schedule`);
@@ -269,6 +272,43 @@ await step('A 提出共同時段，B 即時收到並確認', async () => {
   await A.goto(`${BASE}#/home`);
   await A.waitForSelector('.card:has-text("即將進行的交流") >> text=金敏俊', { timeout: 5000 });
   await A.screenshot({ path: join(SHOTS, '03-home.png') });
+});
+await step('交流確認後可修改見面地點，對方即時看到', async () => {
+  await A.goto(`${BASE}#/schedule`);
+  await A.click('.meet [data-action=mt-edit]');
+  await A.fill('form[data-form=meeting-edit] [name=place]', '綜院一樓咖啡廳');
+  await A.click('form[data-form=meeting-edit] button[type=submit]');
+  await expectToast(A, '已更新');
+  await B.goto(`${BASE}#/schedule`);
+  await B.waitForSelector('text=📍 綜院一樓咖啡廳', { timeout: 5000 });
+});
+await step('線上視訊：可貼 Meet 連結（拒絕不合法網址），確認後出現「加入會議」', async () => {
+  const M = await newPage('M2');
+  await login(M, '111356001@nccu.edu.tw', 'demo123');
+  await M.waitForSelector('.sidebar');
+  await M.goto(`${BASE}#/schedule`);
+  const f = M.locator('details.partner:has-text("佐藤 由紀") form[data-form=propose]');
+  await f.locator('[name=mode]').selectOption('線上視訊');
+  assert(await f.locator('[name=link]').isVisible(), '線上應顯示會議連結欄位');
+  assert(await f.locator('a[href="https://meet.google.com/new"]').count() === 1, '缺少建立 Google Meet 按鈕');
+  await f.locator('[name=link]').fill('javascript:alert(1)');
+  await f.locator('button[type=submit]').click();
+  assert((await f.locator('.form-error').textContent()).includes('格式不正確'), '沒有擋下不合法網址');
+  await f.locator('[name=link]').fill('https://meet.google.com/abc-defg-hij');
+  await f.locator('button[type=submit]').click();
+  await expectToast(M, '等待對方確認');
+  await M.waitForSelector('.meet a[href="https://meet.google.com/abc-defg-hij"]', { timeout: 5000 });
+  // 由紀確認後，首頁「即將進行的交流」出現加入會議
+  const Y = await newPage('Y');
+  await login(Y, '113ex001@nccu.edu.tw', 'demo123');
+  await Y.waitForSelector('.sidebar');
+  await Y.goto(`${BASE}#/schedule`);
+  await Y.locator('.meet:has(a[href="https://meet.google.com/abc-defg-hij"]) [data-action=mt-confirm]').click();
+  await expectToast(Y, '已確認');
+  await Y.goto(`${BASE}#/home`);
+  await Y.waitForSelector('.list-item a[href="https://meet.google.com/abc-defg-hij"]');
+  await Y.screenshot({ path: join(SHOTS, '10-home-meet.png') });
+  await M.close(); await Y.close();
 });
 await step('隱私：關閉公開系所後，非語伴看不到；語伴仍看得到', async () => {
   await A.goto(`${BASE}#/settings`);
@@ -381,12 +421,14 @@ await step('點選曾經登入的 Google 帳號可直接再登入', async () => 
 await step('點選曾經登入的信箱帳號會帶入信箱；可從裝置移除', async () => {
   await G.click('[data-action=logout]');
   await G.waitForSelector('.saved-acc');
-  await G.locator('.saved-acc:has-text("113ex004@nccu.edu.tw")').click();
-  assert((await G.inputValue('form[data-form=login] [name=email]')) === '113ex004@nccu.edu.tw', '沒有帶入信箱');
-  await G.locator('li:has-text("113ex004@nccu.edu.tw") [data-action=saved-remove]').click();
+  const acc = G.locator('.saved-acc[data-google=""]').first();
+  const email = await acc.getAttribute('data-email');
+  await acc.click();
+  assert((await G.inputValue('form[data-form=login] [name=email]')) === email, '沒有帶入信箱');
+  await G.locator(`li:has(.saved-acc[data-email="${email}"]) [data-action=saved-remove]`).click();
   await G.reload();
   await G.waitForSelector('.saved-acc');
-  assert(!(await G.content()).includes('113ex004@nccu.edu.tw'), '沒有移除');
+  assert(!(await G.locator(`.saved-acc[data-email="${email}"]`).count()), '沒有移除');
   await G.close();
 });
 
