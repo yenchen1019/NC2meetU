@@ -142,10 +142,34 @@ await step('填寫語言檔案（母語中文、學韓文）', async () => {
   await A.selectOption('select[name=learn-level]', '2');
   await pick('goals', '日常會話');
   await pick('modes', '校內面對面');
-  for (const k of ['2-2', '5-0', '0-5']) await pick('availability', k);
+  for (const k of ['2-h13', '2-h14', '5-h9', '0-h19']) await pick('availability', k);
   await A.click('form[data-form=profile] button[type=submit]');
   await expectToast(A, '已儲存');
   await A.screenshot({ path: join(SHOTS, '01-profile.png'), fullPage: false });
+});
+
+await step('時段表為一小時一格（08:00–22:00），舊資料自動換算', async () => {
+  const rows = await A.locator('form[data-form=profile] table.avail tbody tr').count();
+  assert(rows === 14, `時段列數 ${rows}`);
+  // 拖曳選取：週四 17:00 拖到 19:00（三格），再拖回取消
+  const box = async k => (await A.locator(`label.cell-edit:has(> input[value="${k}"])`).boundingBox());
+  const a = await box('3-h17'); const b = await box('3-h19');
+  await A.mouse.move(a.x + a.width / 2, a.y + a.height / 2); await A.mouse.down();
+  await A.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 6 }); await A.mouse.up();
+  for (const k of ['3-h17', '3-h18', '3-h19']) assert(await A.isChecked(`input[value="${k}"]`), `${k} 未選取`);
+  await A.mouse.move(a.x + a.width / 2, a.y + a.height / 2); await A.mouse.down();
+  await A.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 6 }); await A.mouse.up();
+  for (const k of ['3-h17', '3-h18', '3-h19']) assert(!(await A.isChecked(`input[value="${k}"]`)), `${k} 未取消`);
+  // 模擬舊版兩小時一格的資料（陳怡君：週一、週三 19:00–21:00）
+  await A.evaluate(() => {
+    const db = JSON.parse(localStorage.getItem('fake-db'));
+    db['users/u_yijun'].availability = ['0-5', '2-5'];
+    localStorage.setItem('fake-db', JSON.stringify(db));
+  });
+  await A.reload();
+  await A.waitForSelector('.sidebar');
+  const conv = await A.evaluate(() => Store.db.users.find(u => u.id === 'u_yijun').availability);
+  assert(JSON.stringify(conv) === JSON.stringify(['0-h19', '0-h20', '2-h19', '2-h20']), `換算結果 ${conv}`);
 });
 
 console.log('\n② 搜尋與媒合');

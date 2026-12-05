@@ -123,7 +123,7 @@ function computeMatch(me, o, mode = 'exchange', target = '') {
   if (modes.length) { score += 10; reasons.push(`交流方式：${modes.join('、')}`); }
 
   const common = canSeeAvailability(me, o) ? sortSlots(intersect(o.availability, me.availability)) : [];
-  if (common.length) { score += Math.min(10, common.length * 3); reasons.push(`${common.length} 個共同可交流時段`); }
+  if (common.length) { score += Math.min(10, common.length * 3); reasons.push(`${common.length} 小時共同可交流時段`); }
 
   return { score: Math.min(100, score), reasons, common };
 }
@@ -196,9 +196,9 @@ function checkChips(name, options, selected) {
 function availTable(cellFn) {
   let h = '<div class="avail-wrap"><table class="avail"><thead><tr><th class="corner">時段</th>'
     + C.DAYS.map(d => `<th>${d.replace('週', '')}</th>`).join('') + '</tr></thead><tbody>';
-  C.SLOTS.forEach((label, s) => {
-    h += `<tr><th>${label}</th>`;
-    C.DAYS.forEach((_, d) => { h += `<td>${cellFn(slotKey(d, s))}</td>`; });
+  C.HOURS.forEach(hr => {
+    h += `<tr><th>${hourRange(hr)}</th>`;
+    C.DAYS.forEach((_, d) => { h += `<td>${cellFn(slotKey(d, hr))}</td>`; });
     h += '</tr>';
   });
   return `${h}</tbody></table></div>`;
@@ -463,7 +463,7 @@ function viewHome(me) {
         ${upcoming.length ? `<ul class="list">${upcoming.slice(0, 4).map(m => {
           const o = otherOf(m, me);
           return `<li class="list-item">${avatar(o, 'sm')}<div class="grow"><strong>${esc(o.name)}</strong>
-            <small class="muted">${fmtDateLabel(m.date)} ${C.SLOTS[parseSlot(m.slot)[1]]}・${esc(m.mode)}</small></div></li>`;
+            <small class="muted">${fmtDateLabel(m.date)} ${slotTime(m.slot)}・${esc(m.mode)}</small></div></li>`;
         }).join('')}</ul>` : '<p class="empty">目前沒有已確認的交流。找到語伴後即可在「交流安排」提出時間。</p>'}
       </section>
       <section class="card">
@@ -684,7 +684,7 @@ function viewUser(me, id) {
     </div>
     <section class="card">
       <h2>可交流時段</h2>
-      ${showAvail ? availCompare(me.availability, o.availability) + (m.common.length ? `<p>共同時段：${m.common.map(k => chip(slotLabel(k), 'chip-ok')).join('')}</p>` : '<p class="muted">目前沒有共同時段。</p>')
+      ${showAvail ? availCompare(me.availability, o.availability) + (m.common.length ? `<p>共同時段：${slotRanges(m.common).map(t => chip(t, 'chip-ok')).join('')}</p>` : '<p class="muted">目前沒有共同時段。</p>')
         : '<p class="muted">🔒 對方未公開可交流時段，配對成功後即可查看共同時段。</p>'}
     </section>`;
 }
@@ -737,7 +737,7 @@ function viewInvitations(me, tab = 'received') {
 function meetingRow(me, m, actions = '') {
   const o = otherOf(m, me);
   return `<li class="card meet">
-    <div class="meet-date"><b>${fmtDateLabel(m.date)}</b><span>${C.SLOTS[parseSlot(m.slot)[1]]}</span></div>
+    <div class="meet-date"><b>${fmtDateLabel(m.date)}</b><span>${slotTime(m.slot)}</span></div>
     <div class="grow"><div class="meet-who">${avatar(o, 'sm')}<a href="#/user/${o.id}"><strong>${esc(o.name)}</strong></a>${statusChip(m.status)}</div>
       <small class="muted">${esc(m.mode)}${m.note ? `・${esc(m.note)}` : ''}・由${m.proposerId === me.id ? '你' : '對方'}提出</small></div>
     ${actions ? `<div class="meet-actions">${actions}</div>` : ''}
@@ -755,9 +755,9 @@ function proposeForm(me, o) {
     .map(m => `${m.slot}|${m.date}`));
   const options = [];
   common.forEach(k => {
-    const [d, s] = parseSlot(k);
+    const [d] = parseSlot(k);
     nextDatesForDay(d, 3).forEach(date => {
-      if (!busy.has(`${k}|${date}`)) options.push({ value: `${k}|${date}`, date, label: `${fmtDateLabel(date)} ${C.SLOTS[s]}` });
+      if (!busy.has(`${k}|${date}`)) options.push({ value: `${k}|${date}`, date, label: `${fmtDateLabel(date)} ${slotTime(k)}` });
     });
   });
   options.sort((a, b) => a.date.localeCompare(b.date) || a.value.localeCompare(b.value));
@@ -795,7 +795,7 @@ function viewSchedule(me) {
         const common = sortSlots(intersect(me.availability, o.availability));
         return `<details class="card partner" ${partners.length === 1 ? 'open' : ''}>
           <summary>${avatar(o, 'sm')}<div class="grow"><strong>${esc(o.name)}</strong>
-            <small class="muted">母語 ${esc(o.native.join('、'))}・${common.length} 個共同時段・聯絡方式：${esc(o.contact) || '未填寫'}</small></div><span class="chev">▾</span></summary>
+            <small class="muted">母語 ${esc(o.native.join('、'))}・${common.length} 小時共同時段・聯絡方式：${esc(o.contact) || '未填寫'}</small></div><span class="chev">▾</span></summary>
           <div class="partner-body">${availCompare(me.availability, o.availability)}${proposeForm(me, o)}</div>
         </details>`;
       }).join('') : '<div class="card empty">還沒有配對成功的語伴。<a href="#/search">去搜尋學伴</a>，對方接受邀請後就能在這裡安排交流。</div>'}
@@ -843,7 +843,7 @@ function viewProfile(me) {
     </section>
     <section class="card">
       <div class="card-head"><h2>每週可交流時段</h2><button type="button" class="link-btn" data-action="clear-slots">清除全部</button></div>
-      <p class="hint">點選格子切換。系統會比對雙方時段，找出共同空檔。</p>
+      <p class="hint">點選格子切換，也可以按住滑鼠拖曳一次選取多個小時。系統會比對雙方時段，找出共同空檔。</p>
       ${availEditor(me.availability)}
     </section>
     <div class="sticky-save"><button class="btn primary" type="submit">儲存語言檔案</button></div>
@@ -1236,7 +1236,7 @@ const actions = {
     const o = byId(el.dataset.id);
     const m = computeMatch(me, o, 'exchange');
     const suggestion = `你好，我是${me.name}！我的母語是${me.native.join('、')}，正在學${me.learning.map(x => x.lang).join('、')}。`
-      + (m.common.length ? `我們在${slotLabel(m.common[0])}好像都有空，` : '')
+      + (m.common.length ? `我們在${slotRanges(m.common)[0]}好像都有空，` : '')
       + '想問問你有沒有興趣成為語言學伴？';
     openModal(`邀請 ${o.name} 成為語伴`, `<form data-form="invite" data-to="${o.id}" novalidate>
       <div class="invite-target">${avatar(o, 'sm')}<div><strong>${esc(o.name)}</strong><small class="muted">母語 ${esc(o.native.join('、'))}・契合度 ${m.score}%</small></div></div>
@@ -1368,6 +1368,31 @@ document.addEventListener('input', e => {
 document.addEventListener('change', e => {
   if (e.target.closest('form[data-form="profile"], form[data-form="privacy"]')) userEditing = true;
 });
+
+/* ---------- 時段表：用滑鼠拖曳一次選取多格（觸控螢幕維持點一下切換） ---------- */
+let paintValue = null;
+let suppressCellClick = false;
+document.addEventListener('pointerdown', e => {
+  const cell = e.target.closest('.cell-edit');
+  if (!cell || e.pointerType === 'touch' || e.button !== 0) return;
+  e.preventDefault();
+  const input = cell.querySelector('input');
+  paintValue = !input.checked;
+  input.checked = paintValue;
+  suppressCellClick = true;
+  userEditing = true;
+});
+document.addEventListener('pointermove', e => {
+  if (paintValue === null) return;
+  const cell = document.elementFromPoint(e.clientX, e.clientY)?.closest('.cell-edit');
+  if (cell) cell.querySelector('input').checked = paintValue;
+});
+document.addEventListener('pointerup', () => { paintValue = null; });
+document.addEventListener('click', e => {
+  // 滑鼠已在 pointerdown 切換過，避免接著的 click 又切換一次
+  if (suppressCellClick && e.target.closest('.cell-edit')) e.preventDefault();
+  suppressCellClick = false;
+}, true);
 
 function tryRender() {
   if (Store.phase !== lastPhase) { refresh(); return; } // 登入狀態改變：立即切換畫面
