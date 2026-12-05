@@ -476,7 +476,7 @@ const actions = {
       slot, date, mode, note, link, place, status: 'proposed', createdAt: t, updatedAt: t,
     });
   }),
-  updateMeetingDetails: (id, { link, place }) => wrap(() => updateDoc(doc(fs, 'meetings', id), { link, place, updatedAt: now() })),
+  updateMeetingDetails: (id, { mode, link, place }) => wrap(() => updateDoc(doc(fs, 'meetings', id), { mode, link, place, updatedAt: now() })),
   setMeetingStatus: (id, status) => wrap(() => updateDoc(doc(fs, 'meetings', id), { status, updatedAt: now() })),
 
   /* ----- 檢舉與封鎖 ----- */

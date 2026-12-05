@@ -769,7 +769,7 @@ function meetingRow(me, m, actions = '') {
   const detail = isOnlineMode(m.mode)
     ? (safeUrl(m.link) ? '' : (active ? '<span class="warn-text">尚未提供會議連結</span>' : ''))
     : (m.place ? `📍 ${esc(m.place)}` : (active ? '<span class="warn-text">尚未決定地點</span>' : ''));
-  const editBtn = active ? `<button class="btn ghost sm" data-action="mt-edit" data-id="${m.id}">✏️ ${isOnlineMode(m.mode) ? '會議連結' : '地點'}</button>` : '';
+  const editBtn = active ? `<button class="btn ghost sm" data-action="mt-edit" data-id="${m.id}">✏️ ${isOnlineMode(m.mode) ? '會議連結' : '地點'}／方式</button>` : '';
   return `<li class="card meet">
     <div class="meet-date"><b>${fmtDateLabel(m.date)}</b><span>${slotTime(m.slot)}</span></div>
     <div class="grow"><div class="meet-who">${avatar(o, 'sm')}<a href="#/user/${o.id}"><strong>${esc(o.name)}</strong></a>${statusChip(m.status)}</div>
@@ -807,12 +807,14 @@ function proposeForm(me, o) {
   });
   options.sort((a, b) => a.date.localeCompare(b.date) || a.value.localeCompare(b.value));
   if (!options.length) return '<p class="muted">近期的共同時段都已有安排，請等待既有安排結束或增加可交流時段。</p>';
+  // 列出全部交流方式，雙方都偏好的排前面並標示
   const modes = intersect(me.modes, o.modes);
-  const modeOpts = (modes.length ? modes : C.MODES).map(x => `<option>${esc(x)}</option>`).join('');
+  const ordered = [...modes, ...C.MODES.filter(x => !modes.includes(x))];
+  const modeOpts = ordered.map(x => `<option value="${esc(x)}">${esc(x)}${modes.includes(x) ? '（雙方都偏好）' : ''}</option>`).join('');
   return `<form class="propose" data-form="propose" data-partner="${o.id}">
     <label class="field"><span>交流時間（僅列出共同時段）</span><select name="when" required>${options.map(x => `<option value="${x.value}">${x.label}</option>`).join('')}</select></label>
     <label class="field"><span>交流方式</span><select name="mode">${modeOpts}</select></label>
-    ${meetingPlaceFields((modes.length ? modes : C.MODES)[0])}
+    ${meetingPlaceFields(ordered[0])}
     <label class="field wide"><span>備註</span><input name="note" maxlength="100" placeholder="例如：想練習的主題、先中文後日文"></label>
     <button class="btn primary" type="submit">提出交流時間</button>
   </form>`;
@@ -1379,11 +1381,12 @@ const forms = {
   'meeting-edit'(f, fd) {
     const m = db().meetings.find(x => x.id === f.dataset.id);
     if (!m) return;
+    const mode = C.MODES.includes(fd.get('mode')) ? String(fd.get('mode')) : m.mode;
     const rawLink = String(fd.get('link') || '').trim();
-    const link = isOnlineMode(m.mode) ? safeUrl(rawLink) : (m.link || '');
-    if (isOnlineMode(m.mode) && rawLink && !link) return showFormError(f, '會議連結格式不正確，請貼上完整網址（https:// 開頭）。');
-    const place = isOnlineMode(m.mode) ? (m.place || '') : String(fd.get('place') || '').trim();
-    run(() => Store.updateMeetingDetails(m.id, { link, place }), '已更新，對方也會看到', f).then(ok => { if (ok) closeModal(); });
+    const link = isOnlineMode(mode) ? safeUrl(rawLink) : (m.link || '');
+    if (isOnlineMode(mode) && rawLink && !link) return showFormError(f, '會議連結格式不正確，請貼上完整網址（https:// 開頭）。');
+    const place = isOnlineMode(mode) ? (m.place || '') : String(fd.get('place') || '').trim();
+    run(() => Store.updateMeetingDetails(m.id, { mode, link, place }), '已更新，對方也會看到', f).then(ok => { if (ok) closeModal(); });
   },
 };
 
@@ -1392,9 +1395,10 @@ const forms = {
  * ========================================================== */
 function openMeetingEdit(m) {
   const o = otherOf(m, currentUser());
-  openModal(isOnlineMode(m.mode) ? '🎥 會議連結' : '📍 見面地點', `
-    <p class="muted">${fmtDateLabel(m.date)} ${slotTime(m.slot)}・與 ${esc(o.name)}・${esc(m.mode)}</p>
+  openModal('修改交流方式與地點', `
+    <p class="muted">${fmtDateLabel(m.date)} ${slotTime(m.slot)}・與 ${esc(o.name)}</p>
     <form data-form="meeting-edit" data-id="${m.id}" novalidate>
+      <label class="field"><span>交流方式</span><select name="mode">${C.MODES.map(x => `<option ${x === m.mode ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
       ${meetingPlaceFields(m.mode, m)}
       <div class="modal-actions"><button type="button" class="btn ghost" data-action="close-modal">取消</button><button class="btn primary" type="submit">儲存</button></div>
     </form>`);
@@ -1638,7 +1642,7 @@ document.addEventListener('change', e => {
 
 /* ---------- 提出交流時間：依交流方式切換「會議連結／見面地點」 ---------- */
 document.addEventListener('change', e => {
-  if (!e.target.matches('form[data-form="propose"] select[name="mode"]')) return;
+  if (!e.target.matches('form[data-form="propose"] select[name="mode"], form[data-form="meeting-edit"] select[name="mode"]')) return;
   const f = e.target.form;
   const online = isOnlineMode(e.target.value);
   f.querySelector('.f-link').hidden = !online;
