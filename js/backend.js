@@ -422,6 +422,8 @@ const actions = {
       ...publicFields({ department: me.department, bio: me.bio, availability: me.availability }, privacy),
     });
   }),
+  setPhoto: photo => wrap(() => updateDoc(doc(fs, 'users', meId()), { photo })),
+  adminRemovePhoto: uid => wrap(() => updateDoc(doc(fs, 'users', uid), { photo: '' })),
   dismissNotice: idx => wrap(async () => {
     const me = meDoc();
     const notices = me.notices.filter((_, i) => i !== idx);
@@ -538,6 +540,11 @@ window.Store = {
   get phase() { return state.phase; },
   get error() { return state.error; },
   get authUser() { return state.authUser; },
+  /** Google 帳號的頭貼網址（只接受 Google 的圖片網域） */
+  get googlePhoto() {
+    const url = state.authUser?.providerData?.find(p => p.providerId === 'google.com')?.photoURL || state.authUser?.photoURL || '';
+    return /^https:\/\/lh[0-9]\.googleusercontent\.com\//.test(url) ? url : '';
+  },
   get isGoogleUser() { return !!state.authUser?.providerData?.some(p => p.providerId === 'google.com'); },
   get db() { return build(); },
   onChange(fn) { listeners.add(fn); },

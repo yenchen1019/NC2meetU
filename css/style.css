@@ -561,3 +561,11 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--primary-sof
 .list-item .btn { flex: none; }
 
 [hidden] { display: none !important; }
+
+/* ---------- 頭貼 ---------- */
+img.avatar { object-fit: cover; background: #e9ecef; }
+.photo-card { display: flex; align-items: center; gap: 20px; }
+.photo-card h2 { margin-bottom: 4px; }
+.photo-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.photo-actions label.btn { cursor: pointer; }
+.nowrap { white-space: nowrap; }

@@ -172,6 +172,29 @@ await step('時段表為一小時一格（08:00–22:00），舊資料自動換�
   assert(JSON.stringify(conv) === JSON.stringify(['0-h19', '0-h20', '2-h19', '2-h20']), `換算結果 ${conv}`);
 });
 
+await step('上傳頭貼：自動裁成小圖，側邊欄與個人頁都更新', async () => {
+  // 在瀏覽器產生一張 800×500 的 PNG 當作上傳檔
+  const b64 = await A.evaluate(() => {
+    const c = document.createElement('canvas'); c.width = 800; c.height = 500;
+    const x = c.getContext('2d'); x.fillStyle = '#e64980'; x.fillRect(0, 0, 800, 500); x.fillStyle = '#fff'; x.fillRect(300, 150, 200, 200);
+    return c.toDataURL('image/png').split(',')[1];
+  });
+  await A.goto(`${BASE}#/profile`);
+  await A.setInputFiles('input[data-action-change=photo-upload]', { name: 'me.png', mimeType: 'image/png', buffer: Buffer.from(b64, 'base64') });
+  await expectToast(A, '頭貼已更新');
+  await A.waitForSelector('.sidebar-user img.avatar');
+  const photo = await A.evaluate(() => Store.db.users.find(u => u.id === Store.authUser.uid).photo);
+  assert(photo.startsWith('data:image/jpeg;base64,') && photo.length < 60000, `頭貼格式或大小不對（${photo.length}）`);
+  const dims = await A.evaluate(src => new Promise(r => { const i = new Image(); i.onload = () => r([i.width, i.height]); i.src = src; }), photo);
+  assert(dims[0] === 192 && dims[1] === 192, `沒有裁成正方形：${dims}`);
+  await A.waitForSelector('.photo-card [data-action=photo-remove]');
+  await A.screenshot({ path: join(SHOTS, '11-photo.png') });
+});
+await step('非圖片檔會被拒絕', async () => {
+  await A.setInputFiles('input[data-action-change=photo-upload]', { name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
+  await expectToast(A, '請選擇圖片檔');
+});
+
 console.log('\n② 搜尋與媒合');
 await step('搜尋到母語韓文的金敏俊，契合度排序第一', async () => {
   await A.goto(`${BASE}#/search`);
@@ -254,6 +277,10 @@ await step('不能和非語伴聊天；HTML 不會被執行', async () => {
   await A.press('form[data-form=chat] textarea', 'Enter');
   await A.waitForSelector('.msg.mine:has-text("<img")');
   assert(!(await A.evaluate(() => window.__xss)), '訊息中的 HTML 被執行了');
+});
+await step('語伴看得到對方的頭貼', async () => {
+  await B.goto(`${BASE}#/chat`);
+  await B.waitForSelector('.chat-item:has-text("申同學") img.avatar');
 });
 await step('A 提出共同時段，B 即時收到並確認', async () => {
   await A.goto(`${BASE}#/schedule`);
@@ -377,6 +404,14 @@ await step('Kevin 的畫面立即被登出並顯示停權訊息', async () => {
   await K.waitForSelector('form[data-form=login]', { timeout: 5000 });
   await K.waitForSelector('text=已被平台停權', { timeout: 5000 });
 });
+await step('管理者可移除不當頭貼', async () => {
+  await C.goto(`${BASE}#/admin/accounts`);
+  await C.locator('tr:has-text("申同學") [data-action=admin-remove-photo]').click();
+  await C.click('[data-action=confirm-ok]');
+  await expectToast(C, '已移除頭貼');
+  const photo = await C.evaluate(() => Store.db.users.find(u => u.name === '申同學').photo);
+  assert(photo === '', '頭貼沒有被移除');
+});
 await step('管理者帳號管理頁可看到信箱並恢復帳號', async () => {
   await C.goto(`${BASE}#/admin/accounts`);
   await C.waitForSelector('text=113ex009@nccu.edu.tw');
@@ -410,6 +445,15 @@ await step('政大 Google 帳號免驗證信直接進入系統，且只限政大
   assert((await G.evaluate(() => window.__lastGoogleParams.hd)) === 'g.nccu.edu.tw', '沒有限制網域');
   await G.goto(`${BASE}#/settings`);
   await G.waitForSelector('text=不需要在這裡設定');
+});
+await step('Google 帳號可一鍵使用 Google 頭貼，也可移除', async () => {
+  await G.goto(`${BASE}#/profile`);
+  await G.click('[data-action=photo-google]');
+  await expectToast(G, '已換成 Google 頭貼');
+  await G.waitForSelector('.sidebar-user img.avatar[src="https://lh3.googleusercontent.com/a/fake-photo"]');
+  await G.click('[data-action=photo-remove]');
+  await expectToast(G, '已移除頭貼');
+  await G.waitForSelector('.sidebar-user span.avatar');
 });
 await step('點選曾經登入的 Google 帳號可直接再登入', async () => {
   await G.click('[data-action=logout]');
@@ -474,7 +518,7 @@ await step('手機版版面可正常顯示', async () => {
   await A.screenshot({ path: join(SHOTS, '09-chat-mobile.png') });
 });
 
-const realErrors = consoleErrors.filter(e => !e.includes('讀取失敗') && !e.includes('permission-denied') && !e.includes('invalid-credential') && !e.includes('請使用政大'));
+const realErrors = consoleErrors.filter(e => !e.includes('讀取失敗') && !e.includes('permission-denied') && !e.includes('invalid-credential') && !e.includes('請使用政大') && !e.includes('Failed to load resource'));
 await step('過程中沒有 JavaScript 錯誤', async () => {
   assert(!realErrors.length, realErrors.join('\n'));
 });

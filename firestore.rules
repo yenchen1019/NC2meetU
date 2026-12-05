@@ -44,9 +44,10 @@ service cloud.firestore {
       allow create: if verified() && uid() == userId
         && request.resource.data.role == 'user'
         && request.resource.data.status == 'active';
-      allow update: if verified() && (
+      allow update: if verified() && photoOk(request.resource.data) && (
         (uid() == userId && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'status', 'createdAt']))
         || (isAdmin() && changedOnly(['status']) && request.resource.data.status in ['active', 'suspended'])
+        || (isAdmin() && changedOnly(['photo']) && request.resource.data.photo == '')   // 管理者移除不當頭貼
       );
 
       // 信箱、平台通知：本人與管理者
@@ -187,6 +188,13 @@ service cloud.firestore {
     // 會議連結只接受 http(s) 網址
     function linkOk(d) {
       return !('link' in d) || d.link == '' || (d.link is string && d.link.size() <= 500 && d.link.matches('^https?://.+'));
+    }
+
+    // 頭貼：壓縮後的圖片資料（小於約 100KB）或 Google 頭貼網址
+    function photoOk(d) {
+      return !('photo' in d) || d.photo == ''
+        || (d.photo is string && d.photo.size() < 100000
+          && d.photo.matches('^(data:image/(jpeg|png|webp);base64,.+|https://lh[0-9][.]googleusercontent[.]com/.+)$'));
     }
 
     // ---------- D4 檢舉紀錄 ----------

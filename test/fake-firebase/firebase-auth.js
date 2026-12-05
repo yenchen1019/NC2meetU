@@ -10,7 +10,7 @@ function makeUser(email) {
   const a = accounts()[email];
   return {
     uid: a.uid, email, emailVerified: !!a.emailVerified, displayName: a.displayName || null,
-    providerData: [{ providerId: a.google ? 'google.com' : 'password' }],
+    providerData: [{ providerId: a.google ? 'google.com' : 'password', photoURL: a.google ? 'https://lh3.googleusercontent.com/a/fake-photo' : null }],
     getIdToken: async () => 'fake-token',
   };
 }
