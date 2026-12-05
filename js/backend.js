@@ -467,13 +467,14 @@ const actions = {
   markChatRead: pid => wrap(() => updateDoc(doc(fs, 'pairs', pid), { [`lastRead.${meId()}`]: now() })),
 
   /* ----- 交流安排 ----- */
-  proposeMeeting: (partnerId, { slot, date, mode, note }) => wrap(async () => {
+  proposeMeeting: (partnerId, { slot, date, mode, note, link = '', place = '' }) => wrap(async () => {
     const t = now();
     await setDoc(doc(collection(fs, 'meetings')), {
       proposerId: meId(), partnerId, participants: [meId(), partnerId],
-      slot, date, mode, note, status: 'proposed', createdAt: t, updatedAt: t,
+      slot, date, mode, note, link, place, status: 'proposed', createdAt: t, updatedAt: t,
     });
   }),
+  updateMeetingDetails: (id, { link, place }) => wrap(() => updateDoc(doc(fs, 'meetings', id), { link, place, updatedAt: now() })),
   setMeetingStatus: (id, status) => wrap(() => updateDoc(doc(fs, 'meetings', id), { status, updatedAt: now() })),
 
   /* ----- 檢舉與封鎖 ----- */

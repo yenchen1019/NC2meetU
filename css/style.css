@@ -480,3 +480,12 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--primary-sof
   .chat-back { display: inline-block; }
   .chat-head .btn { display: none; }
 }
+
+/* ---------- 會議連結 ---------- */
+.input-row { display: flex; gap: 8px; align-items: center; }
+.input-row input { flex: 1; min-width: 0; }
+.input-row .btn { white-space: nowrap; }
+.warn-text { color: #e8590c; }
+.list-item .btn { flex: none; }
+
+[hidden] { display: none !important; }
