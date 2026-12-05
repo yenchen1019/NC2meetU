@@ -285,9 +285,9 @@ function showFormError(form, msg) {
 function navHtml(me, active) {
   const b = badgeCounts(me);
   const nav = me.role === 'admin'
-    ? [['admin', '檢舉處理', '🛡️', b.reports], ['admin/accounts', '帳號管理', '👥', 0]]
+    ? [['admin', '檢舉處理', '🛡️', b.reports], ['admin/accounts', '帳號管理', '👥', 0], ['settings', '設定', '⚙️', 0]]
     : [['home', '首頁', '🏠', 0], ['search', '搜尋學伴', '🔍', 0], ['invitations', '邀請管理', '✉️', b.inv],
-      ['chat', '聊天', '💬', b.chat], ['schedule', '交流安排', '📅', b.meet], ['profile', '我的語言檔案', '👤', 0], ['settings', '隱私與封鎖', '🔒', 0]];
+      ['chat', '聊天', '💬', b.chat], ['schedule', '交流安排', '📅', b.meet], ['profile', '我的語言檔案', '👤', 0], ['settings', '設定', '⚙️', 0]];
   return nav.map(([r, label, icon, n]) => `
         <a href="#/${r}" class="${active === r ? 'active' : ''}"><span class="nav-icon">${icon}</span><span>${label}</span>${n ? `<span class="badge">${n}</span>` : ''}</a>`).join('');
 }
@@ -987,14 +987,51 @@ function viewPreview(me) {
 }
 
 /* ==========================================================
- * 頁面：隱私與封鎖
+ * 頁面：設定
  * ========================================================== */
+const THEMES = [
+  ['classic', '經典藍'],
+  ['sky', '淺藍'],
+  ['mint', '薄荷綠'],
+  ['sakura', '櫻花粉'],
+  ['lavender', '薰衣草紫'],
+  ['mono', '黑白'],
+];
+const THEME_KEY = 'nc2meetu.theme';
+
+function applyTheme(value) {
+  const theme = THEMES.find(([id]) => id === value)?.[0] ?? 'classic';
+  document.documentElement.dataset.theme = theme;
+  return theme;
+}
+
+try { applyTheme(localStorage.getItem(THEME_KEY)); } catch { applyTheme('classic'); }
+
+function appearanceSettings() {
+  const current = document.documentElement.dataset.theme;
+  return `<section class="card">
+    <h2>外觀</h2>
+    <fieldset class="theme-picker" aria-describedby="theme-hint">
+      <legend>色系</legend>
+      <p class="hint" id="theme-hint">色系會立即套用，並儲存在這個瀏覽器。</p>
+      <div class="theme-options">${THEMES.map(([id, label]) => `
+        <label class="theme-option">
+          <input type="radio" name="appearance-theme" value="${id}" ${id === current ? 'checked' : ''}>
+          <span class="theme-tile">
+            <span class="theme-swatch" data-theme="${id}" aria-hidden="true"></span>
+            ${label}
+          </span>
+        </label>`).join('')}</div>
+    </fieldset>
+  </section>`;
+}
+
 function viewSettings(me) {
   const p = me.privacy;
   const toggle = (name, label, desc) => `<label class="toggle"><input type="checkbox" name="${name}" ${p[name] ? 'checked' : ''}>
     <span class="switch"></span><span><b>${label}</b><small>${desc}</small></span></label>`;
   const blocked = me.blocked.map(byId).filter(Boolean);
-  return pageHead('隱私與封鎖', '控制個人資訊的公開範圍，管理封鎖名單')
+  return pageHead('設定') + appearanceSettings()
     + `<div class="grid-2">
     <section class="card">
       <h2>個人資料隱私設定</h2>
@@ -1114,6 +1151,10 @@ function router() {
   }
 
   if (me.role === 'admin') {
+    if (name === 'settings') {
+      appEl.innerHTML = shell(me, 'settings', pageHead('設定') + appearanceSettings());
+      return;
+    }
     if (name !== 'admin') { location.replace('#/admin'); return; }
     const active = param === 'accounts' ? 'admin/accounts' : 'admin';
     appEl.innerHTML = shell(me, active, viewAdmin(me, param));
@@ -1481,6 +1522,15 @@ function onSearchChange(e) {
   else document.getElementById('search-results').innerHTML = searchResultsHtml(me);
 }
 document.addEventListener('change', onSearchChange);
+document.addEventListener('change', e => {
+  if (!e.target.matches('.theme-option input')) return;
+  const theme = applyTheme(e.target.value);
+  try {
+    localStorage.setItem(THEME_KEY, theme);
+  } catch {
+    e.target.closest('.theme-picker').querySelector('.hint').textContent = '已套用色系，目前的瀏覽器無法儲存這項偏好。';
+  }
+});
 document.addEventListener('input', e => { if (e.target.name === 'keyword') onSearchChange(e); });
 
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
