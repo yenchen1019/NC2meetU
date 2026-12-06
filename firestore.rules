@@ -137,11 +137,16 @@ service cloud.firestore {
           && uid() in pairMembers(pid)
           && !blockedEither(pairMembers(pid)[0], pairMembers(pid)[1])
           && request.resource.data.senderId == uid()
-          && request.resource.data.keys().hasOnly(['senderId', 'text', 'createdAt'])
+          && request.resource.data.keys().hasOnly(['senderId', 'text', 'createdAt', 'replyTo'])
           && request.resource.data.text is string
           && request.resource.data.text.size() > 0
-          && request.resource.data.text.size() <= 1000;
+          && request.resource.data.text.size() <= 1000
+          && (!('replyTo' in request.resource.data) || validChatReply(pid, msgId, request.resource.data.replyTo));
       }
+    }
+    function validChatReply(pid, msgId, replyTo) {
+      return replyTo is string && replyTo.matches('^[a-zA-Z0-9]{20}$') && replyTo != msgId
+        && exists(/databases/$(database)/documents/pairs/$(pid)/messages/$(replyTo));
     }
     function pairMembers(pid) {
       return get(/databases/$(database)/documents/pairs/$(pid)).data.members;

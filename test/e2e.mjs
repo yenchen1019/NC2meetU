@@ -291,9 +291,15 @@ await step('A 提出共同時段，B 即時收到並確認', async () => {
   await A.fill('form[data-form=propose] [name=note]', '先韓文後中文');
   await A.click('form[data-form=propose] button[type=submit]');
   await expectToast(A, '等待對方確認');
-  await B.goto(`${BASE}#/schedule`);
+  await B.goto(`${BASE}#/home`);
+  await B.click('.home-stats a[href="#/schedule/confirm"]');
   await B.waitForSelector('[data-action=mt-confirm]', { timeout: 5000 });
   await B.click('[data-action=mt-confirm]');
+  const review = B.locator('form[data-form=meeting-response]');
+  assert((await review.textContent()).includes('道藩樓 1F'), '確認前應顯示交流地點');
+  await B.keyboard.press('Escape');
+  await B.click('[data-action=mt-confirm]');
+  await review.locator('button[type=submit]').click();
   await expectToast(B, '已確認');
   await A.waitForSelector('text=道藩樓 1F', { timeout: 5000 });
   await A.goto(`${BASE}#/home`);
@@ -307,7 +313,7 @@ await step('交流確認後可修改見面地點，對方即時看到', async ()
   await A.click('form[data-form=meeting-edit] button[type=submit]');
   await expectToast(A, '已更新');
   await B.goto(`${BASE}#/schedule`);
-  await B.waitForSelector('text=📍 綜院一樓咖啡廳', { timeout: 5000 });
+  await B.waitForSelector('.meeting-location:has-text("綜院一樓咖啡廳")', { timeout: 5000 });
 });
 await step('雙方都只偏好面對面時，仍可選線上視訊並看到建立 Meet 按鈕；已確認的交流可改成線上', async () => {
   await A.goto(`${BASE}#/schedule`);
@@ -347,6 +353,7 @@ await step('線上視訊：可貼 Meet 連結（拒絕不合法網址），確�
   await Y.waitForSelector('.sidebar');
   await Y.goto(`${BASE}#/schedule`);
   await Y.locator('.meet:has(a[href="https://meet.google.com/abc-defg-hij"]) [data-action=mt-confirm]').click();
+  await Y.click('form[data-form=meeting-response] button[type=submit]');
   await expectToast(Y, '已確認');
   await Y.goto(`${BASE}#/home`);
   await Y.waitForSelector('.list-item a[href="https://meet.google.com/abc-defg-hij"]');

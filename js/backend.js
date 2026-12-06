@@ -458,11 +458,11 @@ const actions = {
   cancelInvite: invId => wrap(() => updateDoc(doc(fs, 'invitations', invId), { status: 'cancelled', updatedAt: now() })),
 
   /* ----- 語伴聊天 ----- */
-  sendMessage: (otherId, text) => wrap(async () => {
+  sendMessage: (otherId, text, replyTo) => wrap(async () => {
     const pid = pairId(meId(), otherId);
     const t = now();
     const batch = writeBatch(fs);
-    batch.set(doc(collection(fs, 'pairs', pid, 'messages')), { senderId: meId(), text, createdAt: t });
+    batch.set(doc(collection(fs, 'pairs', pid, 'messages')), { senderId: meId(), text, createdAt: t, ...(replyTo ? { replyTo } : {}) });
     batch.update(doc(fs, 'pairs', pid), { lastMessageAt: t, lastSenderId: meId(), [`lastRead.${meId()}`]: t });
     await batch.commit();
   }),
