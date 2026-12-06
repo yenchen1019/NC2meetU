@@ -206,7 +206,7 @@ const learnChips = u => (u.learning.length
 
 const STATUS_TEXT = {
   pending: ['待回覆', 'st-pending'], accepted: ['已配對', 'st-ok'], rejected: ['已婉拒', 'st-bad'], cancelled: ['已取消', 'st-muted'],
-  proposed: ['待確認', 'st-pending'], confirmed: ['已確認', 'st-ok'], declined: ['已婉拒', 'st-bad'],
+  proposed: ['待確認', 'st-pending'], confirmed: ['已確認', 'st-ok'], expired: ['邀約已過期', 'st-bad'], declined: ['已婉拒', 'st-bad'],
   open: ['待處理', 'st-pending'], resolved: ['已處理', 'st-ok'], dismissed: ['已駁回', 'st-muted'],
   active: ['正常', 'st-ok'], suspended: ['停權中', 'st-bad'],
 };
@@ -967,7 +967,7 @@ function meetingRow(me, m, actions = '') {
   const editBtn = active ? `<button class="btn ghost sm" data-action="mt-edit" data-id="${m.id}">${ICONS.edit} ${isOnlineMode(m.mode) ? '會議連結' : '地點'}／方式</button>` : '';
   return `<li class="card meet">
     <div class="meet-date"><b>${fmtDateLabel(m.date)}</b><span>${slotTime(m.slot)}</span></div>
-    <div class="grow"><div class="meet-who">${avatar(o, 'sm')}<a href="#/user/${o.id}"><strong>${esc(o.name)}</strong></a>${m.status === 'proposed' && !active ? `<span class="status">${esc(ui('邀約已過期'))}</span>` : statusChip(m.status)}</div>
+    <div class="grow"><div class="meet-who">${avatar(o, 'sm')}<a href="#/user/${o.id}"><strong>${esc(o.name)}</strong></a>${statusChip(m.status === 'proposed' && !active ? 'expired' : m.status)}</div>
       <small class="muted">${esc(m.mode)}${detail ? `・${detail}` : ''}${m.note ? `・${esc(m.note)}` : ''}・由${m.proposerId === me.id ? '你' : '對方'}提出</small></div>
     <div class="meet-actions">${active ? joinButton(m) : ''}${editBtn}${actions}</div>
   </li>`;
@@ -1389,6 +1389,7 @@ const THEME_GROUPS = [
 ];
 const THEMES = THEME_GROUPS.flatMap(([, themes]) => themes);
 const THEME_KEY = 'nc2meetu.theme';
+const APPEARANCE_DEFAULT_KEY = 'nc2meetu.appearanceDefault';
 
 function applyTheme(value) {
   const theme = THEMES.find(([id]) => id === value)?.[0] ?? 'classic';
@@ -1415,6 +1416,7 @@ applyUiSize(readFontPreference(UI_SIZE_KEY, 'default'));
 
 let managedFontLocale;
 let fontPanelOpen = false;
+let sizePanelOpen = false;
 let themeCategory = 'recommended';
 const fontSelectionRequests = new Map();
 
@@ -1424,8 +1426,37 @@ function settingsStatus(message) {
 }
 
 function storeAppearance(key, value) {
-  try { localStorage.setItem(key, value); }
-  catch { settingsStatus('無法儲存在此瀏覽器'); }
+  try {
+    localStorage.setItem(key, value);
+    return true;
+  } catch {
+    settingsStatus('無法儲存在此瀏覽器');
+    return false;
+  }
+}
+
+function personalAppearance() {
+  const preset = readFontSettings(APPEARANCE_DEFAULT_KEY);
+  if (!THEMES.some(([id]) => id === preset.theme) || !UI_SIZES.some(([id]) => id === preset.size)) return null;
+  return preset;
+}
+
+function applyAppearancePreset({ theme, size, fonts }, action, message) {
+  fontSelectionRequests.clear();
+  const previous = new Map(fontPreferences);
+  fontPreferences.clear();
+  for (const [locale, config] of Object.entries(FONT_LANGUAGES)) {
+    const font = fonts?.[locale];
+    if (font !== config.fonts[0] && config.fonts.includes(font)) fontPreferences.set(locale, font);
+    if (fontPreferences.get(locale) !== previous.get(locale)) resetLanguageFont(locale);
+  }
+  const themeSaved = storeAppearance(THEME_KEY, applyTheme(theme));
+  const sizeSaved = storeAppearance(UI_SIZE_KEY, applyUiSize(size));
+  const fontsSaved = saveFontPreferences();
+  themeCategory = 'recommended';
+  refresh();
+  settingsStatus(themeSaved && sizeSaved && fontsSaved ? message : '無法儲存在此瀏覽器');
+  document.querySelector(`[data-action="${action}"]`)?.focus({ preventScroll: true });
 }
 
 function fontPickerCards(locale) {
@@ -1436,7 +1467,6 @@ function fontPickerCards(locale) {
     return `<label class="font-card" data-font-card="${id}">
       <input type="radio" name="reading-font" value="${id}" ${id === selected ? 'checked' : ''}>
       <span class="font-card-name">${esc(fontDisplayName(font))}</span>
-      <small>${esc(ui(font.style))}${id === config.fonts[0] ? ' · ' + esc(ui('推薦預設')) : ''}</small>
       <span class="font-sample" lang="${locale}" hidden>${esc(config.sample)}</span>
       <span class="font-card-status">${esc(ui('資料載入中…'))}</span>
     </label>`;
@@ -1471,20 +1501,13 @@ function fontPicker() {
     <label class="field"><span>${esc(ui('選擇語言'))}</span><select name="font-language">
       ${LOCALES.map(([id, label]) => `<option value="${id}" lang="${id}" ${id === locale ? 'selected' : ''}>${esc(label)}</option>`).join('')}
     </select></label>
-    <fieldset class="settings-font-grid">
-      <legend id="reading-font-current">${esc(ui('目前字體：{name}', { name: fontDisplayName(FONT_REGISTRY.get(fontPreferences.get(locale) ?? FONT_LANGUAGES[locale].fonts[0])) }))}</legend>
+    <fieldset class="settings-font-grid" aria-label="${esc(ui('依語言設定字體'))}">
       <div id="reading-font-options">${fontPickerCards(locale)}</div>
     </fieldset>
-    <div class="settings-actions">
-      <button type="button" class="btn" data-action="reset-reading-font">${esc(ui('恢復此語言預設字體'))}</button>
-      <button type="button" class="btn ghost" data-action="reset-all-fonts">${esc(ui('恢復全部預設字體'))}</button>
-    </div>
   </details>`;
 }
 
 function updateFontPicker(locale) {
-  const current = fontPreferences.get(locale) ?? FONT_LANGUAGES[locale].fonts[0];
-  document.getElementById('reading-font-current').textContent = ui('目前字體：{name}', { name: fontDisplayName(FONT_REGISTRY.get(current)) });
   const options = document.getElementById('reading-font-options');
   if (options) {
     options.innerHTML = fontPickerCards(locale);
@@ -1495,20 +1518,18 @@ function updateFontPicker(locale) {
 function sizeControl() {
   const index = UI_SIZES.findIndex(([id]) => id === document.documentElement.dataset.uiSize);
   const percent = uiPercent(UI_SIZES[index][2]);
-  return `<div class="settings-size">
-    <div class="size-heading">
-      <label for="settings-text-size">${esc(ui('介面文字大小'))}</label>
-      <span id="settings-text-percent">${esc(percent)}</span>
-    </div>
+  return `<details id="reading-size" class="settings-size" ${sizePanelOpen ? 'open' : ''}>
+    <summary><span class="size-heading"><span id="settings-text-label">${esc(ui('介面文字大小'))}</span>
+      <span id="settings-text-percent">${esc(percent)}</span></span></summary>
     <div class="size-slider">
       <span class="size-example" aria-hidden="true">A</span>
       <div class="size-track">
         <div class="size-ticks" aria-hidden="true">${UI_SIZES.map(([id]) => `<i class="${id === 'default' ? 'size-tick-default' : ''}"></i>`).join('')}</div>
-        <input id="settings-text-size" type="range" min="0" max="${UI_SIZES.length - 1}" step="1" value="${index}" aria-valuetext="${esc(percent)}">
+        <input id="settings-text-size" type="range" min="0" max="${UI_SIZES.length - 1}" step="1" value="${index}" aria-labelledby="settings-text-label" aria-valuetext="${esc(percent)}">
       </div>
       <span class="size-example size-example-large" aria-hidden="true">A</span>
     </div>
-  </div>`;
+  </details>`;
 }
 
 const RECOMMENDED_THEMES = ['black-garnet', 'magenta-lime', 'grape-acid-yellow', 'lilac-ice', 'rose-vanilla', 'ink-emerald'];
@@ -1570,18 +1591,15 @@ function refreshThemeCards(focusSelector) {
 function appearanceSettings() {
   return `<div class="settings-appearance">
     <section class="card">
-      <header class="settings-card-head"><h2>${esc(ui('外觀與閱讀'))}</h2>
-        <button type="button" class="btn ghost sm" data-action="reset-appearance">${esc(ui('恢復預設外觀'))}</button></header>
-      <p class="hint">${esc(ui('各語言可獨立選擇字體，偏好會儲存在這個瀏覽器。'))}</p>
-      <p id="appearance-status" class="hint" role="status"></p>
+      <header class="settings-card-head"><h2>${esc(ui('外觀與閱讀'))}</h2></header>
       ${sizeControl()}
-      <div class="settings-reading-preview" aria-labelledby="reading-preview-title">
-        <h3 id="reading-preview-title">${esc(ui('閱讀預覽'))}</h3>
-        <p lang="${uiLocale}">${esc(FONT_LANGUAGES[uiLocale].sample)}</p>
-        <small>${esc(ui('這是輔助文字的顯示效果。'))}</small>
-        <a class="btn primary sm" href="#/search">${esc(ui('搜尋學伴'))}</a>
-      </div>
       ${fontPicker()}
+      <div class="settings-actions">
+        <button type="button" class="btn soft sm" data-action="save-appearance-default">${esc(ui('設為我的預設'))}</button>
+        <button type="button" class="btn ghost sm" data-action="apply-appearance-default" ${personalAppearance() ? '' : 'disabled'}>${esc(ui('套用我的預設'))}</button>
+        <button type="button" class="btn ghost sm" data-action="reset-appearance">${esc(ui('恢復系統預設'))}</button>
+      </div>
+      <p id="appearance-status" class="hint" role="status"></p>
     </section>
     <section class="card"><fieldset class="settings-theme-picker">${themeCards()}</fieldset></section>
   </div>`;
@@ -2095,36 +2113,21 @@ const actions = {
     themeCategory = el.dataset.value;
     refreshThemeCards('[aria-pressed="true"]');
   },
-  'reset-reading-font'(el) {
-    const locale = el.closest('details').querySelector('[name="font-language"]').value;
-    fontSelectionRequests.delete(locale);
-    fontPreferences.delete(locale);
-    settingsStatus(saveFontPreferences() ? '已恢復預設字體' : '無法儲存在此瀏覽器');
-    resetLanguageFont(locale);
-    updateFontPicker(locale);
+  'save-appearance-default'() {
+    const { theme, uiSize: size } = document.documentElement.dataset;
+    const fonts = Object.fromEntries(Object.entries(FONT_LANGUAGES).map(([locale, config]) =>
+      [locale, fontPreferences.get(locale) ?? config.fonts[0]]));
+    if (storeAppearance(APPEARANCE_DEFAULT_KEY, JSON.stringify({ theme, size, fonts }))) {
+      document.querySelector('[data-action="apply-appearance-default"]').disabled = false;
+      settingsStatus('已在此瀏覽器儲存我的預設外觀');
+    }
   },
-  'reset-all-fonts'() {
-    fontSelectionRequests.clear();
-    const changed = [...fontPreferences.keys()];
-    fontPreferences.clear();
-    settingsStatus(saveFontPreferences() ? '已恢復預設字體' : '無法儲存在此瀏覽器');
-    changed.forEach(resetLanguageFont);
-    updateFontPicker(managedFontLocale ?? uiLocale);
+  'apply-appearance-default'() {
+    const preset = personalAppearance();
+    if (preset) applyAppearancePreset(preset, 'apply-appearance-default', '已套用我的預設外觀');
   },
   'reset-appearance'() {
-    fontSelectionRequests.clear();
-    const changed = [...fontPreferences.keys()];
-    fontPreferences.clear();
-    const saved = saveFontPreferences();
-    changed.forEach(resetLanguageFont);
-    applyTheme('classic');
-    applyUiSize('default');
-    storeAppearance(THEME_KEY, 'classic');
-    storeAppearance(UI_SIZE_KEY, 'default');
-    themeCategory = 'recommended';
-    refresh();
-    settingsStatus(saved ? '已恢復預設外觀' : '無法儲存在此瀏覽器');
-    document.querySelector('[data-action="reset-appearance"]')?.focus({ preventScroll: true });
+    applyAppearancePreset({ theme: 'classic', size: 'default' }, 'reset-appearance', '已恢復預設外觀');
   },
 
   'reply-chat'(el) {
@@ -2375,7 +2378,9 @@ document.addEventListener('change', e => {
   if (e.target.id === 'settings-text-size') storeAppearance(UI_SIZE_KEY, UI_SIZES[e.target.valueAsNumber][0]);
 });
 document.addEventListener('toggle', e => {
-  if (e.target.id === 'reading-fonts' && e.target.isConnected) {
+  if (!e.target.isConnected) return;
+  if (e.target.id === 'reading-size') sizePanelOpen = e.target.open;
+  if (e.target.id === 'reading-fonts') {
     fontPanelOpen = e.target.open;
     loadFontPicker(e.target);
   }

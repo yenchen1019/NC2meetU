@@ -36,18 +36,18 @@ const FONT_REGISTRY = new Map([
 
 const COMMON_LATIN_FONTS = ['inter', 'source-sans', 'noto-sans', 'noto-serif', 'lora'];
 const FONT_LANGUAGES = {
-  'zh-Hant-TW': { fonts: ['noto-tc', 'serif-tc', 'huninn', 'chiron', 'wenkai', 'wenkai-mono'], sample: '每一次交流，都是新的開始。', fallback: '"PingFang TC", "Microsoft JhengHei", system-ui, sans-serif' },
-  en: { fonts: COMMON_LATIN_FONTS, sample: 'Every conversation is a new beginning.' },
-  ja: { fonts: ['noto-jp', 'serif-jp', 'mplus', 'zen-maru', 'biz'], sample: '新しい言葉、新しい出会い。', fallback: '"Hiragino Sans", "Yu Gothic", system-ui, sans-serif' },
-  ko: { fonts: ['noto-kr', 'serif-kr', 'nanum', 'gowun-dodum', 'gowun-batang'], sample: '새로운 언어, 새로운 만남.', fallback: '"Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif' },
-  fr: { fonts: COMMON_LATIN_FONTS, sample: 'Chaque échange ouvre de nouvelles portes.' },
-  de: { fonts: COMMON_LATIN_FONTS, sample: 'Jedes Gespräch eröffnet neue Möglichkeiten.' },
-  es: { fonts: COMMON_LATIN_FONTS, sample: 'Cada conversación es un nuevo comienzo.' },
-  vi: { fonts: ['be-vietnam', ...COMMON_LATIN_FONTS], sample: 'Mỗi cuộc trò chuyện mở ra điều mới.' },
-  th: { fonts: ['noto-thai', 'sarabun', 'prompt', 'kanit', 'bai'], sample: 'ทุกบทสนทนาคือการเริ่มต้นใหม่', fallback: 'Tahoma, system-ui, sans-serif' },
-  id: { fonts: COMMON_LATIN_FONTS, sample: 'Setiap percakapan adalah awal yang baru.' },
-  ru: { fonts: ['noto-sans', 'inter', 'source-sans', 'noto-serif', 'lora'], sample: 'Каждый разговор — новое начало.' },
-  it: { fonts: COMMON_LATIN_FONTS, sample: 'Ogni conversazione è un nuovo inizio.' },
+  'zh-Hant-TW': { fonts: ['noto-tc', 'serif-tc', 'huninn', 'chiron', 'wenkai', 'wenkai-mono'], sample: '語言交流，從你好開始', fallback: '"PingFang TC", "Microsoft JhengHei", system-ui, sans-serif' },
+  en: { fonts: COMMON_LATIN_FONTS, sample: 'Hello, new words!' },
+  ja: { fonts: ['noto-jp', 'serif-jp', 'mplus', 'zen-maru', 'biz'], sample: 'こんにちは、日本語', fallback: '"Hiragino Sans", "Yu Gothic", system-ui, sans-serif' },
+  ko: { fonts: ['noto-kr', 'serif-kr', 'nanum', 'gowun-dodum', 'gowun-batang'], sample: '안녕하세요, 반가워요', fallback: '"Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif' },
+  fr: { fonts: COMMON_LATIN_FONTS, sample: 'Échange et découverte' },
+  de: { fonts: COMMON_LATIN_FONTS, sample: 'Grüße und Gespräche' },
+  es: { fonts: COMMON_LATIN_FONTS, sample: '¡Hola! Qué alegría' },
+  vi: { fonts: ['be-vietnam', ...COMMON_LATIN_FONTS], sample: 'Xin chào, rất vui gặp bạn' },
+  th: { fonts: ['noto-thai', 'sarabun', 'prompt', 'kanit', 'bai'], sample: 'สวัสดี ยินดีที่ได้รู้จัก', fallback: 'Tahoma, system-ui, sans-serif' },
+  id: { fonts: COMMON_LATIN_FONTS, sample: 'Halo, salam kenal' },
+  ru: { fonts: ['noto-sans', 'inter', 'source-sans', 'noto-serif', 'lora'], sample: 'Привет, новый друг!' },
+  it: { fonts: COMMON_LATIN_FONTS, sample: 'Ciao, che novità!' },
 };
 const FONT_DISPLAY_NAMES = {
   'noto-tc': '思源黑體', 'serif-tc': '思源宋體', huninn: '粉圓體', chiron: '昭源圓體',

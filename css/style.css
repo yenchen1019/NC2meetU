@@ -1462,6 +1462,9 @@ a.stat:hover { text-decoration: none; outline: 2px solid var(--primary-soft); }
 .st-pending { background: var(--warn-soft); color: var(--warn); }
 .st-ok { background: var(--ok-soft); color: var(--ok); }
 .st-bad { background: var(--bad-soft); color: var(--bad); }
+.meet .st-pending { color: #8a4900; }
+.meet .st-ok { color: #206537; }
+.meet .st-bad { color: #a92222; }
 .st-muted { background: #f1f3f5; color: var(--muted); }
 
 /* ---------- Forms ---------- */
@@ -2330,9 +2333,10 @@ body { background: var(--page-bg); line-height: 1.62; }
 .settings-card-head, .settings-size { margin-block-end: var(--space-3); }
 .settings-page fieldset { margin: 0; min-inline-size: 0; border: 0; padding: 0; }
 .settings-page legend { padding: 0; font-weight: 700; margin-block-end: var(--space-2); }
-.settings-size { display: grid; gap: var(--space-2); }
-.size-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-2); font-weight: 700; }
-.size-heading span { font-variant-numeric: tabular-nums; }
+.settings-size { border-block-end: 1px solid var(--divider); }
+:is(.settings-size, .settings-fonts):not([open]) > :not(summary) { display: none; }
+.size-heading { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); }
+#settings-text-percent { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .size-slider { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); }
 .size-example { font-size: 1rem; line-height: 1; font-weight: 700; }
 .size-example-large { font-size: 1.5rem; }
@@ -2358,17 +2362,11 @@ body { background: var(--page-bg); line-height: 1.62; }
   box-sizing: border-box; width: 24px; height: 24px; border: 3px solid var(--accent);
   border-radius: 50%; background: #fff; box-shadow: 0 1px 5px #0003;
 }
-.settings-fonts summary { cursor: pointer; padding-block: .55em; font-weight: 700; }
+:is(.settings-size, .settings-fonts) > summary { cursor: pointer; min-block-size: 44px; padding-block: .55em; font-weight: 700; }
 .meeting-review {
   display: grid; gap: .35rem; padding: .875rem; border-radius: 12px;
   background: var(--area-secondary); overflow-wrap: anywhere;
 }
-.settings-reading-preview {
-  background: var(--surface-secondary); border: 1px solid var(--divider); border-radius: var(--radius);
-  padding: var(--space-4); margin-block-end: var(--space-3); overflow-wrap: anywhere;
-}
-.settings-reading-preview p, .settings-reading-preview h3 { margin-block: 0 .35em; }
-.settings-reading-preview small { color: var(--text-secondary); margin-block-end: var(--space-2); }
 .settings-fonts .field { max-inline-size: 23rem; }
 #reading-font-options, .settings-theme-grid {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3);
@@ -2384,9 +2382,9 @@ body { background: var(--page-bg); line-height: 1.62; }
 }
 .font-card:has(input:focus-visible), .settings-theme-card:has(input:focus-visible) { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .font-card input, .settings-theme-card input { margin: .25em 0 0; }
-.font-card small, .font-sample, .font-card-status { grid-column: 2; }
+.font-sample, .font-card-status { grid-column: 2; }
 .font-card-name { font-weight: 700; }
-.font-card small, .font-card-status { color: var(--text-secondary); }
+.font-card-status { color: var(--text-secondary); }
 .font-sample { font-size: 1.03rem; line-height: 1.65; }
 .settings-actions { margin-block-start: var(--space-3); justify-content: flex-start; }
 .settings-theme-categories { justify-content: flex-start; margin-block-end: var(--space-3); }
@@ -2455,7 +2453,6 @@ body { background: var(--page-bg); line-height: 1.62; }
 
 .settings-appearance > .card:first-child { background: var(--area-primary); }
 .settings-appearance > .card + .card { background: var(--area-pearl); }
-.settings-reading-preview { background: var(--area-secondary); }
 .settings-theme-sidebar i:nth-child(2) { background: var(--theme-glow); }
 .settings-theme-content i:nth-child(2) { background: var(--theme-spark); }
 
