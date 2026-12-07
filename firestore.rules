@@ -130,7 +130,7 @@ service cloud.firestore {
       allow update: if verified() && uid() in resource.data.members
         && changedOnly(['lastMessageAt', 'lastSenderId', 'lastRead']);
 
-      // 語伴聊天：只有配對雙方可讀寫，未封鎖才能傳送；訊息送出後不可修改
+      // 語伴聊天：只有配對雙方可讀寫，未封鎖才能傳送；送出後只有發送者可以收回
       match /messages/{msgId} {
         allow read: if verified() && uid() in pairMembers(pid);
         allow create: if isActive()
@@ -142,6 +142,14 @@ service cloud.firestore {
           && request.resource.data.text.size() > 0
           && request.resource.data.text.size() <= 1000
           && (!('replyTo' in request.resource.data) || validChatReply(pid, msgId, request.resource.data.replyTo));
+
+        allow update: if verified()
+          && uid() in pairMembers(pid)
+          && resource.data.senderId == uid()
+          && !resource.data.get('recalled', false)
+          && changedOnly(['text', 'recalled'])
+          && request.resource.data.text == ''
+          && request.resource.data.recalled == true;
       }
     }
     function validChatReply(pid, msgId, replyTo) {
