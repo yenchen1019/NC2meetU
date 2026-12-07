@@ -12,7 +12,7 @@ const intersect = (a, b) => a.filter(x => b.includes(x));
 
 function fmtTime(ts) {
   const d = new Date(ts);
-  return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return Number.isFinite(d.getTime()) ? new Intl.DateTimeFormat(uiLocale, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(d) : '';
 }
 function fmtDateLabel(str) {
   const [y, m, d] = str.split('-').map(Number);
@@ -77,6 +77,9 @@ function partnersOf(me) {
 }
 
 const isPartner = (me, o) => relation(me, o).state === 'partner';
+const localizedLanguages = languages => new Intl.ListFormat(uiLocale).format(languages.map(uiLanguage));
+const localizedLanguageLevels = items => new Intl.ListFormat(uiLocale).format(
+  items.map(item => uiLanguage(item.lang) + ' · ' + ui(levelName(item.level))));
 
 function isVisibleCandidate(me, o) {
   return o.id !== me.id && o.role === 'user' && o.status === 'active'
@@ -97,34 +100,34 @@ function computeMatch(me, o, mode = 'exchange', target = '') {
 
   if (mode === 'exchange') {
     const teach = o.native.filter(l => (target ? l === target : myLangs.includes(l)));
-    if (teach.length) { score += 40; reasons.push(`母語是你想學的${teach.join('、')}`); }
+    if (teach.length) { score += 40; reasons.push(ui('母語是你想學的{languages}', { languages: localizedLanguages(teach) })); }
     const learnMine = o.learning.filter(x => me.native.includes(x.lang));
     if (learnMine.length) {
       score += 25;
-      reasons.push(`正在學你的母語（${learnMine.map(x => `${uiLanguage(x.lang)}・${ui(levelName(x.level))}`).join('、')}）`);
+      reasons.push(ui('正在學你的母語（{languages}）', { languages: localizedLanguageLevels(learnMine) }));
     }
   } else {
     const shared = o.learning.filter(x => (target ? x.lang === target : myLangs.includes(x.lang)));
     if (shared.length) {
       score += 40;
-      reasons.push(`同樣在學${shared.map(x => `${x.lang}（${levelName(x.level)}）`).join('、')}`);
+      reasons.push(ui('共同學習：{languages}', { languages: localizedLanguageLevels(shared) }));
       const close = shared.some(x => {
         const mine = me.learning.find(y => y.lang === x.lang);
         return mine && Math.abs(mine.level - x.level) <= 1;
       });
-      if (close) { score += 20; reasons.push('語言程度相近'); }
+      if (close) { score += 20; reasons.push(ui('語言程度相近')); }
     }
-    if (intersect(o.native, me.native).length) { score += 5; reasons.push('母語相同，溝通無障礙'); }
+    if (intersect(o.native, me.native).length) { score += 5; reasons.push(ui('母語相同')); }
   }
 
   const goals = intersect(o.goals, me.goals);
-  if (goals.length) { score += Math.min(15, goals.length * 5); reasons.push(`共同目標：${goals.join('、')}`); }
+  if (goals.length) { score += Math.min(15, goals.length * 5); reasons.push(`${ui('共同學習目標')} · ${uiList(goals)}`); }
 
   const modes = intersect(o.modes, me.modes);
-  if (modes.length) { score += 10; reasons.push(`交流方式：${modes.join('、')}`); }
+  if (modes.length) { score += 10; reasons.push(`${ui('交流方式')} · ${uiList(modes)}`); }
 
   const common = canSeeAvailability(me, o) ? sortSlots(intersect(o.availability, me.availability)) : [];
-  if (common.length) { score += Math.min(10, common.length * 3); reasons.push(`${common.length} 小時共同可交流時段`); }
+  if (common.length) { score += Math.min(10, common.length * 3); reasons.push(ui('每週有 {count} 小時共同時段', { count: new Intl.NumberFormat(uiLocale).format(common.length) })); }
 
   return { score: Math.min(100, score), reasons, common };
 }
@@ -147,23 +150,168 @@ function myMeetings(me) {
 }
 const otherOf = (m, me) => byId(m.proposerId === me.id ? m.partnerId : m.proposerId);
 
-function meetingHasStarted(m, now = new Date()) {
-  const today = fmtDate(now);
-  return m.date < today || (m.date === today && parseSlot(m.slot)[1] <= now.getHours());
+function meetingMinutes(meeting) {
+  if (Number.isInteger(meeting.startMinute) && Number.isInteger(meeting.endMinute)) {
+    return [meeting.startMinute, meeting.endMinute];
+  }
+  const start = parseSlot(meeting.slot)[1] * 60;
+  return [start, start + (isLegacySlot(meeting.slot) ? 120 : 60)];
 }
+
+const clockValue = minute => `${pad2(Math.floor(minute / 60))}:${pad2(minute % 60)}`;
+const meetingTime = meeting => meetingMinutes(meeting).map(clockValue).join('–');
+const meetingDay = date => (new Date(date + 'T00:00:00').getDay() + 6) % 7;
+const meetingTimeOrder = (a, b) => a.date.localeCompare(b.date) || meetingMinutes(a)[0] - meetingMinutes(b)[0];
+
+function meetingHasStarted(meeting, now = new Date()) {
+  const today = fmtDate(now);
+  return meeting.date < today || (meeting.date === today && meetingMinutes(meeting)[0] <= now.getHours() * 60 + now.getMinutes());
+}
+
+function timesOverlap(a, b) {
+  const [startA, endA] = meetingMinutes(a);
+  const [startB, endB] = meetingMinutes(b);
+  return startA < endB && startB < endA;
+}
+
+function proposalConflict(proposal, me, partner) {
+  return db().meetings.some(m => m.date === proposal.date && ['proposed', 'confirmed'].includes(m.status)
+    && [m.proposerId, m.partnerId].some(id => id === me.id || id === partner.id)
+    && timesOverlap(m, proposal));
+}
+
+function parseClockInput(value) {
+  const match = /^(\d{1,2}):?(\d{2})$/.exec(value.trim().normalize('NFKC'));
+  if (!match) return NaN;
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  return hour < 24 && minute < 60 ? hour * 60 + minute : NaN;
+}
+
+function openProposalWheel(trigger) {
+  const field = trigger.form.elements[trigger.dataset.field];
+  const parsed = parseClockInput(field.value);
+  const initial = Number.isFinite(parsed) ? parsed : parseClockInput(field.defaultValue);
+  const dialog = document.createElement('dialog');
+  dialog.className = 'proposal-wheel-dialog';
+  dialog.setAttribute('aria-labelledby', 'proposal-wheel-title');
+
+  const wheel = (key, label, count) => `<div class="proposal-wheel-column">
+    <span id="proposal-wheel-${key}-label">${searchLabel(label)}</span>
+    <div class="proposal-wheel" tabindex="0" role="listbox" aria-labelledby="proposal-wheel-${key}-label" data-unit="${key}">
+      ${Array.from({ length: count }, (_, i) => `<div id="proposal-wheel-${key}-${i}" role="option"
+        aria-selected="false" data-number="${i}">${pad2(i)}</div>`).join('')}
+    </div>
+  </div>`;
+  dialog.innerHTML = `<h3 id="proposal-wheel-title">${searchLabel(field.name === 'startTime' ? '開始時間' : '結束時間')}</h3>
+    <div class="proposal-wheels">${wheel('hour', '小時', 24)}${wheel('minute', '分鐘', 60)}</div>
+    <div class="modal-actions">
+      <button type="button" class="btn ghost" data-wheel-cancel>${searchLabel('取消')}</button>
+      <button type="button" class="btn primary" data-wheel-apply>${searchLabel('套用時間')}</button>
+    </div>`;
+  document.body.append(dialog);
+  dialog.showModal();
+  const columns = [...dialog.querySelectorAll('.proposal-wheel')];
+  const readers = columns.map((column, unit) => {
+    const options = [...column.querySelectorAll('[role="option"]')];
+    const rowHeight = options[0].getBoundingClientRect().height;
+    let selected = null;
+    let frame = 0;
+    const read = () => Math.max(0, Math.min(options.length - 1, Math.round(column.scrollTop / rowHeight)));
+    const mark = () => {
+      const next = options[read()];
+      if (next === selected) return;
+      selected?.setAttribute('aria-selected', 'false');
+      next.setAttribute('aria-selected', 'true');
+      column.setAttribute('aria-activedescendant', next.id);
+      selected = next;
+    };
+    const move = value => { column.scrollTop = value * rowHeight; mark(); };
+    move(unit === 0 ? Math.floor(initial / 60) : initial % 60);
+    column.addEventListener('scroll', () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => { frame = 0; mark(); });
+    }, { passive: true });
+    column.addEventListener('click', event => {
+      const option = event.target.closest('[data-number]');
+      if (option) move(Number(option.dataset.number));
+    });
+    column.addEventListener('keydown', event => {
+      const values = { ArrowUp: read() - 1, ArrowDown: read() + 1, Home: 0, End: options.length - 1 };
+      if (!Object.hasOwn(values, event.key)) return;
+      event.preventDefault();
+      move(Math.max(0, Math.min(options.length - 1, values[event.key])));
+    });
+    return read;
+  });
+  columns[0].focus({ preventScroll: true });
+  const close = () => {
+    dialog.close();
+    dialog.remove();
+    trigger.focus({ preventScroll: true });
+  };
+  dialog.querySelector('[data-wheel-cancel]').addEventListener('click', close);
+  dialog.querySelector('[data-wheel-apply]').addEventListener('click', () => {
+    field.value = clockValue(readers[0]() * 60 + readers[1]());
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    close();
+  });
+  dialog.addEventListener('cancel', event => {
+    event.preventDefault();
+    close();
+  });
+}
+
+
+function proposalTimeFeedback(form, error = '') {
+  const feedback = form.querySelector('.proposal-time-error');
+  feedback.hidden = !error;
+  const message = error ? ui(error) : '';
+  if (feedback.textContent !== message) feedback.textContent = message;
+  for (const field of [form.elements.date, form.elements.startTime, form.elements.endTime]) {
+    field.setAttribute('aria-invalid', String(Boolean(error)));
+  }
+}
+
+function validateProposalTime(form, me, partner) {
+  const { date, startTime, endTime } = form.elements;
+  const startMinute = parseClockInput(startTime.value);
+  const endMinute = parseClockInput(endTime.value);
+  const day = meetingDay(date.value);
+  const proposal = { date: date.value, startMinute, endMinute, slot: slotKey(day, Math.floor(startMinute / 60)) };
+  const common = intersect(me.availability, partner.availability);
+  const hours = Array.from({ length: Math.max(0, Math.ceil(endMinute / 60) - Math.floor(startMinute / 60)) },
+    (_, i) => Math.floor(startMinute / 60) + i);
+  const daySlots = common.filter(slot => parseSlot(slot)[0] === day);
+  const sharedHours = new Set(daySlots.map(slot => parseSlot(slot)[1]));
+  let error = '';
+  if (!date.value || !startTime.value || !endTime.value) error = '請選擇日期和起訖時間。';
+  else if (!Number.isFinite(startMinute) || !Number.isFinite(endMinute)) error = '請輸入有效的 24 小時制時間，例如 08:30。';
+  else if (endMinute <= startMinute) error = '結束時間要晚於開始時間。';
+  else if (meetingHasStarted(proposal)) error = '請選擇尚未開始的時間。';
+  else if (!hours.every(hour => sharedHours.has(hour))) error = '這段時間有一部分超出雙方的共同空檔。';
+  else if (proposalConflict(proposal, me, partner)) error = '這段時間與另一筆交流重疊，請換個時段。';
+  proposalTimeFeedback(form, error);
+  const hint = form.querySelector('.proposal-time-hint');
+  const ranges = slotRanges(daySlots).map(range => range.split(' ')[1]);
+  const hintText = `${ui('共同時段')} · ${ranges.join(' / ')}`;
+  if (hint.textContent !== hintText) hint.textContent = hintText;
+  return error ? null : proposal;
+}
+
 
 function meetingsToConfirm(me) {
   const now = new Date();
   return myMeetings(me).filter(m => m.status === 'proposed' && m.partnerId === me.id
     && otherOf(m, me) && !meetingHasStarted(m, now))
-    .sort((a, b) => a.date.localeCompare(b.date) || parseSlot(a.slot)[1] - parseSlot(b.slot)[1]);
+    .sort(meetingTimeOrder);
 }
 
 function upcomingMeetings(me) {
   const today = todayStr();
   return myMeetings(me)
     .filter(m => m.status === 'confirmed' && m.date >= today)
-    .sort((a, b) => a.date.localeCompare(b.date) || parseSlot(a.slot)[1] - parseSlot(b.slot)[1]);
+    .sort(meetingTimeOrder);
 }
 
 /** 與某位語伴的聊天紀錄狀態（配對文件上的最後訊息時間與已讀時間） */
@@ -203,6 +351,11 @@ const chips = (arr, cls = '') => (arr.length ? arr.map(t => chip(uiLanguage(t), 
 const learnChips = u => (u.learning.length
   ? u.learning.map(x => chip(`${uiLanguage(x.lang)}・${ui(levelName(x.level))}`, 'chip-learn')).join('')
   : '<span class="muted" data-ui-text="未填寫">未填寫</span>');
+
+function profileAvatarLink(person) {
+  return `<a class="profile-avatar-link" href="#/user/${esc(person.id)}"
+    aria-label="${searchLabel('查看 {name} 的個人檔案', { name: person.name })}">${avatar(person, 'sm')}</a>`;
+}
 
 const STATUS_TEXT = {
   pending: ['待回覆', 'st-pending'], accepted: ['已配對', 'st-ok'], rejected: ['已婉拒', 'st-bad'], cancelled: ['已取消', 'st-muted'],
@@ -245,7 +398,7 @@ function availCompare(mine, theirs) {
     const b = theirs.includes(k);
     const cls = a && b ? 'common' : b ? 'theirs' : a ? 'mine' : '';
     return `<span class="cell ${cls}" title="${esc(slotLabel(k))}"></span>`;
-  }) + `<div class="legend"><span><i class="cell common"></i>共同時段</span><span><i class="cell theirs"></i>對方有空</span><span><i class="cell mine"></i>我有空</span></div>`;
+  }) + `<div class="legend"><span><i class="cell common"></i><span data-ui-text="共同時段">共同時段</span></span><span><i class="cell theirs"></i><span data-ui-text="對方有空">對方有空</span></span><span><i class="cell mine"></i><span data-ui-text="我有空">我有空</span></span></div>`;
 }
 
 function availEditor(selected) {
@@ -312,6 +465,8 @@ function showFormError(form, msg) {
  * 版面外框
  * ========================================================== */
 function navHtml(me, active) {
+  const icons = { home: ICONS.home, search: ICONS.search, invitations: ICONS.mail, chat: ICONS.chat,
+    schedule: ICONS.clock, profile: ICONS.contact, settings: ICONS.settings, admin: ICONS.shield, 'admin/accounts': ICONS.partners };
   const b = badgeCounts(me);
   const groups = me.role === 'admin'
     ? [['管理', [['admin', '檢舉處理', b.reports], ['admin/accounts', '帳號管理', 0]]],
@@ -324,7 +479,7 @@ function navHtml(me, active) {
     <span class="nav-group-title">${esc(ui(label))}</span>
     ${links.map(([route, title, count]) => `
       <a href="#/${route}"${active === route ? ' class="active" aria-current="page"' : ''}>
-        <span>${esc(ui(title))}</span>${count ? `<span class="badge">${count}</span>` : ''}
+        <span class="nav-icon">${icons[route]}</span><span>${esc(ui(title))}</span>${count ? `<span class="badge">${esc(new Intl.NumberFormat(uiLocale).format(count))}</span>` : ''}
       </a>`).join('')}
   </div>`).join('');
 }
@@ -375,11 +530,19 @@ function uiIcon(shape) {
 }
 
 const ICONS = {
+  home: uiIcon('<path d="m3 10 9-7 9 7v10h-6v-6H9v6H3z"/>'),
+  search: uiIcon('<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/>'),
+  chat: uiIcon('<path d="M4 5h16v11h-9l-5 4v-4H4z"/>'),
+  settings: uiIcon('<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2" fill="var(--sidebar-bg)"/><circle cx="15" cy="12" r="2" fill="var(--sidebar-bg)"/><circle cx="10" cy="18" r="2" fill="var(--sidebar-bg)"/>'),
   shield: uiIcon('<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="m9 12 2 2 4-4"/>'),
   lock: uiIcon('<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>'),
   spark: uiIcon('<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3zM19 15v6m-3-3h6"/>'),
   cap: uiIcon('<path d="m2 9 10-5 10 5-10 5-10-5zm4 2v5c2 2 10 2 12 0v-5"/>'),
   mail: uiIcon('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>'),
+  grip: uiIcon('<path d="M8 5h.01M16 5h.01M8 12h.01M16 12h.01M8 19h.01M16 19h.01" stroke-width="3"/>'),
+  pinPartner: uiIcon('<path d="m15 3 6 6-3 1-3 4v2l-2 2-7-7 2-2h2l4-3zM9 15l-5 5"/>'),
+  favorite: uiIcon('<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9Z"/>'),
+  recall: uiIcon('<path d="M4 7h16m-11 0V4h6v3M6 7l1 13h10l1-13m-8 3v7m4-7v7"/>'),
   reply: uiIcon('<path d="m9 5-5 5 5 5M4 10h9a6 6 0 0 1 6 6v3"/>'),
   report: uiIcon('<path d="M10.3 4.4a2 2 0 0 1 3.4 0l7.3 12.5a2 2 0 0 1-1.7 3H4.7a2 2 0 0 1-1.7-3zM12 9v4m0 3h.01"/>'),
   block: uiIcon('<circle cx="12" cy="12" r="8.5"/><path d="m6 6 12 12"/>'),
@@ -410,11 +573,11 @@ function authShell(content, compact = false) {
       <div class="hero-deco" aria-hidden="true"><span class="d1">Aa</span><span class="d2">あ</span><span class="d3">한</span><span class="d4">文</span><span class="d5">¿?</span></div>
       <div class="app-icon">${BRAND_MARK}</div>
       <div class="hero-brand">${BRAND_WORDMARK}</div>
-      <p class="hero-sub">你教我母語，我陪你練口說</p>
+      <p class="hero-sub" data-ui-text="你教我母語，我陪你練口說">你教我母語，我陪你練口說</p>
       ${compact ? '' : `<div class="hero-pills">
-        <span>${ICONS.shield}政大信箱認證</span>
-        <span>${ICONS.lock}配對後才公開聯絡方式</span>
-        <span>${ICONS.spark}互補智慧媒合</span>
+        <span>${ICONS.shield}${searchLabel('政大信箱認證')}</span>
+        <span>${ICONS.lock}${searchLabel('配對後才公開聯絡方式')}</span>
+        <span>${ICONS.spark}${searchLabel('互補智慧媒合')}</span>
       </div>`}
     </header>
     <section class="auth-sheet">${content}</section>
@@ -427,7 +590,7 @@ function savedAccountsHtml() {
   const list = SavedAccounts.list();
   if (!list.length) return '';
   return `<div class="saved-accounts">
-    <p class="saved-title">曾經登入的帳號</p>
+    <p class="saved-title" data-ui-text="曾經登入的帳號">曾經登入的帳號</p>
     <ul>${list.map(a => `
       <li><button type="button" class="saved-acc" data-action="saved-login" data-email="${esc(a.email)}" data-google="${a.google ? '1' : ''}">
         <span class="avatar sm" style="background:${a.google ? '#3b5bdb' : '#12b886'}">${esc([...(a.name || a.email)][0])}</span>
@@ -452,11 +615,11 @@ function viewLogin() {
     ${savedAccountsHtml()}
     <div class="or-divider"><span data-ui-text="或用學校信箱">或用學校信箱</span></div>
     <form data-form="login" novalidate>
-      <label class="field"><span data-ui-text="政大信箱">政大信箱</span><input type="email" name="email" autocomplete="username" placeholder="學號@g.nccu.edu.tw" required></label>
+      <label class="field"><span data-ui-text="政大信箱">政大信箱</span><input type="email" name="email" autocomplete="username" placeholder="student-id@g.nccu.edu.tw" required></label>
       <label class="field"><span data-ui-text="密碼">密碼</span><input type="password" name="password" autocomplete="current-password" required></label>
-      <button class="btn block btn-outline" type="submit">${ICONS.mail}登入</button>
+      <button class="btn block btn-outline" type="submit">${ICONS.mail}${searchLabel('登入')}</button>
     </form>
-    <p class="center sheet-links"><a href="#/forgot" data-ui-text="忘記密碼？">忘記密碼？</a><span>・</span>還沒有帳號？<a href="#/register" data-ui-text="立即註冊">立即註冊</a></p>
+    <p class="center sheet-links"><a href="#/forgot" data-ui-text="忘記密碼？">忘記密碼？</a><span>・</span>${searchLabel('還沒有帳號？')}<a href="#/register" data-ui-text="立即註冊">立即註冊</a></p>
     ${demos.length ? `<div class="demo-box">
       <strong>示範帳號（點選自動填入）</strong>
       ${demos.map(([label, email, pw]) => `<button class="demo-btn" data-action="fill-login" data-email="${email}" data-pw="${pw}">${esc(label)}<small>${email}</small></button>`).join('')}
@@ -466,27 +629,27 @@ function viewLogin() {
 function viewRegister() {
   return authShell(`
     <h1 data-ui-text="建立帳號">建立帳號</h1>
-    <p class="muted sheet-lead">用政大 Google 帳號最快，不用另外驗證信箱。</p>
+    <p class="muted sheet-lead" data-ui-text="用政大 Google 帳號最快，不用另外驗證信箱。">用政大 Google 帳號最快，不用另外驗證信箱。</p>
     ${googleButton('使用政大 Google 帳號註冊')}
-    <div class="or-divider"><span>或用學校信箱註冊</span></div>
+    <div class="or-divider"><span data-ui-text="或用學校信箱">或用學校信箱</span></div>
     <form data-form="register" novalidate>
       <label class="field"><span data-ui-text="顯示名稱">顯示名稱</span><input name="name" maxlength="30" required></label>
-      <label class="field"><span data-ui-text="政大信箱">政大信箱</span><input type="email" name="email" placeholder="學號${C.EMAIL_DOMAIN}" required></label>
-      <label class="field"><span>密碼（至少 6 碼）</span><input type="password" name="password" autocomplete="new-password" required></label>
+      <label class="field"><span data-ui-text="政大信箱">政大信箱</span><input type="email" name="email" placeholder="student-id${C.EMAIL_DOMAIN}" required></label>
+      <label class="field"><span data-ui-text="密碼（至少 6 碼）">密碼（至少 6 碼）</span><input type="password" name="password" autocomplete="new-password" required></label>
       <label class="field"><span data-ui-text="確認密碼">確認密碼</span><input type="password" name="password2" autocomplete="new-password" required></label>
-      <label class="check"><input type="checkbox" name="agree"> 我已了解：平臺不會在未經我同意下公開聯絡方式；違反社群規範的帳號可能被停權。</label>
-      <p class="hint">送出後會寄驗證信到你的政大信箱，完成驗證才能開始使用。</p>
+      <label class="check"><input type="checkbox" name="agree">${searchLabel('我已了解：平臺不會在未經我同意下公開聯絡方式；違反社群規範的帳號可能被停權。')}</label>
+      <p class="hint" data-ui-text="送出後會寄驗證信到你的政大信箱，完成驗證才能開始使用。">送出後會寄驗證信到你的政大信箱，完成驗證才能開始使用。</p>
       <button class="btn primary block" type="submit" data-ui-text="建立帳號">建立帳號</button>
     </form>
-    <p class="center sheet-links">已有帳號？<a href="#/login" data-ui-text="返回登入">返回登入</a></p>`, true);
+    <p class="center sheet-links">${searchLabel('已有帳號？')}<a href="#/login" data-ui-text="返回登入">返回登入</a></p>`, true);
 }
 
 function viewForgot() {
   return authShell(`
     <h1 data-ui-text="重設密碼">重設密碼</h1>
-    <p class="muted sheet-lead">輸入註冊時使用的政大信箱，我們會寄送重設密碼的連結。用 Google 登入的帳號不需要密碼。</p>
+    <p class="muted sheet-lead" data-ui-text="輸入註冊時使用的政大信箱，我們會寄送重設密碼的連結。用 Google 登入的帳號不需要密碼。">輸入註冊時使用的政大信箱，我們會寄送重設密碼的連結。用 Google 登入的帳號不需要密碼。</p>
     <form data-form="forgot" novalidate>
-      <label class="field"><span data-ui-text="政大信箱">政大信箱</span><input type="email" name="email" autocomplete="username" placeholder="學號${C.EMAIL_DOMAIN}" required></label>
+      <label class="field"><span data-ui-text="政大信箱">政大信箱</span><input type="email" name="email" autocomplete="username" placeholder="student-id${C.EMAIL_DOMAIN}" required></label>
       <button class="btn primary block" type="submit" data-ui-text="寄送重設連結">寄送重設連結</button>
     </form>
     <p class="center sheet-links"><a href="#/login" data-ui-text="返回登入">返回登入</a></p>`, true);
@@ -502,7 +665,7 @@ function viewVerify() {
     <p class="center sheet-links"><button class="link-btn" data-action="resend-verify">重新寄送驗證信</button><span>・</span><button class="link-btn" data-action="logout">改用其他帳號</button></p>`, true);
 }
 
-const viewLoading = (msg = '資料載入中…') => `<div class="loading-screen"><div class="spinner"></div><p class="muted">${esc(ui(msg))}</p></div>`;
+const viewLoading = (msg = '資料載入中…') => `<div class="loading-screen" role="status"><div class="spinner" aria-hidden="true"></div><p class="muted">${esc(ui(msg))}</p></div>`;
 
 /* ==========================================================
  * 頁面：首頁
@@ -511,51 +674,69 @@ function viewHome(me) {
   const b = badgeCounts(me);
   const comp = profileCompleteness(me);
   const partners = partnersOf(me);
-  const upcoming = upcomingMeetings(me);
+  const now = new Date();
+  const upcoming = upcomingMeetings(me).filter(m => otherOf(m, me) && !meetingHasStarted(m, now));
   const recs = db().users
     .filter(o => isVisibleCandidate(me, o) && relation(me, o).state === 'none'
       && o.native.some(l => me.learning.some(x => x.lang === l)))
     .map(o => ({ o, m: computeMatch(me, o, 'exchange') }))
     .sort((a, b2) => b2.m.score - a.m.score)
     .slice(0, 3);
-
   const notices = me.notices.map((n, i) => `
-    <div class="notice warn"><div><strong data-ui-text="平台通知">平台通知</strong><p>${esc(n.text)}</p><small class="muted">${fmtTime(n.at)}</small></div>
-    <button class="icon-btn" data-action="notice-dismiss" data-idx="${i}" aria-label="${esc(ui('關閉通知'))}">${ICONS.close}</button></div>`).join('');
-
-  return `<section class="home-hero">
-      ${pageHead(esc(ui('嗨，{name}', { name: me.name })), esc(ui('今天也來練習語言吧！')))}
-      <a class="btn primary" href="#/search">${esc(ui('找語言學伴'))}${ICONS.forward}</a>
-    </section>`
-    + notices
-    + (comp.pct < 100 ? `<div class="notice info"><div><strong>${esc(ui('語言檔案完成度 {percent}', { percent: uiPercent(comp.pct) }))}</strong>
-        <div class="progress"><span style="width:${comp.pct}%"></span></div>
-        <p class="muted">${esc(ui('尚未填寫：{fields}。完整的檔案能讓媒合結果更準確。', { fields: uiList(comp.missing) }))}</p></div>
-        <a class="btn primary sm" href="#/profile" data-ui-text="前往填寫">前往填寫</a></div>` : '')
-    + `<div class="stats home-stats">
-          <a class="stat" href="#/invitations"><span class="stat-num">${b.inv}</span><span data-ui-text="待回覆的邀請">待回覆的邀請</span></a>
-          <a class="stat" href="#/schedule/confirm"><span class="stat-num">${b.meet}</span><span data-ui-text="待我確認的交流">待我確認的交流</span></a>
-          <a class="stat" href="#/chat"><span class="stat-num">${partners.length}</span><span data-ui-text="已配對語伴">已配對語伴</span></a>
-          <a class="stat" href="#/schedule"><span class="stat-num">${upcoming.length}</span><span data-ui-text="即將進行的交流">即將進行的交流</span></a>
-        </div>
-    <div class="home-dashboard">
-        <section class="card home-exchanges">
-          <div class="card-head"><h2 data-ui-text="即將進行的交流">即將進行的交流</h2><a href="#/schedule" data-ui-text="全部">全部</a></div>
-          ${upcoming.length ? `<ul class="list">${upcoming.slice(0, 4).map(m => {
-            const o = otherOf(m, me);
-            return `<li class="list-item">${avatar(o, 'sm')}<div class="grow"><strong>${esc(o.name)}</strong>
-              <small class="muted">${fmtDateLabel(m.date)} ${slotTime(m.slot)}・${esc(m.mode)}${m.place ? `・<span class="meeting-location">${ICONS.pin}${esc(m.place)}</span>` : ''}</small></div>${joinButton(m)}</li>`;
-          }).join('')}</ul>` : '<p class="empty" data-ui-text="目前沒有已確認的交流。找到語伴後即可在「交流安排」提出時間。">目前沒有已確認的交流。找到語伴後即可在「交流安排」提出時間。</p>'}
-        </section>
-      <section class="card home-recommendations">
-        <div class="card-head"><h2 data-ui-text="為你推薦">為你推薦</h2><a href="#/search" data-ui-text="搜尋更多">搜尋更多</a></div>
-        ${recs.length ? `<ul class="list">${recs.map(({ o, m }) => `
-          <li class="list-item">${avatar(o, 'sm')}<div class="grow"><a href="#/user/${o.id}"><strong>${esc(o.name)}</strong></a>
-            <small class="muted">${esc(m.reasons.slice(0, 2).join('・'))}</small></div><span class="score-pill">${m.score}%</span></li>`).join('')}</ul>`
-          : `<p class="empty">${me.learning.length ? esc(ui('目前沒有新的推薦對象，試著調整搜尋條件看看。')) : esc(ui('請先在「我的語言檔案」設定想學的語言。'))}</p>`}
+    <div class="notice warn"><div><strong>${searchLabel('平台通知')}</strong><p>${esc(n.text)}</p><small class="muted">${fmtTime(n.at)}</small></div>
+    <button class="icon-btn" data-action="notice-dismiss" data-idx="${i}" aria-label="${searchLabel('關閉通知')}">${ICONS.close}</button></div>`).join('');
+  const actionLink = (count, label, href) => count ? `<li><a href="${href}"><strong>${searchLabel(label)}</strong>
+    <span class="home-count">${esc(new Intl.NumberFormat(uiLocale).format(count))}</span>${ICONS.forward}</a></li>` : '';
+  const actions = actionLink(b.inv, '待回覆的邀請', '#/invitations/received')
+    + actionLink(b.meet, '待我確認的交流', '#/schedule/confirm')
+    + (comp.pct < 100 ? `<li><a href="#/profile"><span><strong>${searchLabel('語言檔案完成度 {percent}', { percent: uiPercent(comp.pct) })}</strong>
+      <small>${searchLabel('尚未填寫：{fields}。完整的檔案能讓媒合結果更準確。', { fields: uiList(comp.missing) })}</small></span>${ICONS.forward}</a></li>` : '');
+  return `<div class="home-hub">
+    <header class="home-intro">${pageHead(searchLabel('嗨，{name}', { name: me.name }))}
+      <a class="btn primary" href="#/search">${searchLabel('找語言學伴')}${ICONS.forward}</a>
+    </header>
+    ${notices}
+    <div class="home-priority ${actions && (upcoming.length || partners.length) ? 'home-priority-split' : ''}">
+      <section class="home-tasks ${actions ? 'home-task-surface' : ''}">
+        <h2>${searchLabel('待你處理')}</h2>
+        ${actions ? `<ul class="home-task-list">${actions}</ul>` : `<p class="muted">${searchLabel('目前沒有待處理的事項。')}</p>`}
       </section>
-    </div>`;
+      ${upcoming.length || partners.length ? `<section class="home-exchanges">
+        <div class="card-head"><h2>${searchLabel('即將進行的交流')}</h2><a href="#/schedule">${searchLabel('全部')}</a></div>
+        ${upcoming.length ? `<ul class="list">${upcoming.slice(0, 3).map(m => {
+          const o = otherOf(m, me);
+          return `<li class="list-item">${avatar(o, 'sm')}<div class="grow">
+            <a href="#/schedule/${encodeURIComponent(m.id)}"><strong>${esc(o.name)}</strong></a>
+            <small>${esc(fmtDateLabel(m.date))} · ${esc(meetingTime(m))} · ${searchLabel(m.mode)}</small></div>
+            ${joinButton(m)}</li>`;
+        }).join('')}</ul>` : `<a class="btn soft sm" href="#/schedule">${searchLabel('安排交流')}</a>`}
+      </section>` : ''}
+    </div>
+    ${partners.length ? `<section class="home-partners"><div class="card-head">
+      <h2>${searchLabel('我的語伴圈')} <span class="home-count">${esc(new Intl.NumberFormat(uiLocale).format(partners.length))}</span></h2>
+      <a href="#/chat">${searchLabel('全部')}</a></div>
+      <ul class="home-people">${partners.slice(0, 4).map(o => {
+        const relevant = intersect(o.native, me.learning.map(x => x.lang));
+        const languages = relevant.length ? relevant : o.native;
+        return `<li><a href="#/chat/${esc(o.id)}">${avatar(o, 'sm')}<span><strong>${esc(o.name)}</strong>
+          <small>${esc(new Intl.ListFormat(uiLocale).format(languages.slice(0, 2).map(uiLanguage)))}</small></span></a></li>`;
+      }).join('')}</ul>
+    </section>` : ''}
+    <section class="home-discovery"><div class="card-head">
+      <h2>${searchLabel('為你推薦')}</h2><a href="#/search">${searchLabel('搜尋更多')}</a></div>
+      ${recs.length ? `<ul class="home-people">${recs.map(({ o, m }) => `
+        <li><a href="#/user/${esc(o.id)}">${avatar(o, 'sm')}<span><strong>${esc(o.name)}</strong>
+          <small>${esc(new Intl.ListFormat(uiLocale).format(intersect(o.native, me.learning.map(x => x.lang)).slice(0, 2).map(uiLanguage)))}</small></span>
+          <span class="home-count" aria-label="${searchLabel('條件適配度')} ${esc(uiPercent(m.score))}">${esc(uiPercent(m.score))}</span></a></li>`).join('')}</ul>`
+      : `<p>${searchLabel(me.learning.length ? '目前沒有新的推薦對象，試著調整搜尋條件看看。' : '請先在「我的語言檔案」設定想學的語言。')}</p>`}
+      <div class="home-explore-actions">
+        ${me.learning.length && me.native.length ? `<button type="button" class="btn ghost sm" data-action="home-peer">${searchLabel('共同學習')}</button>`
+          : `<a class="btn soft sm" href="#/profile">${searchLabel('我的語言檔案')}</a>`}
+      </div>
+    </section>
+  </div>`;
 }
+
 
 /* ==========================================================
  * 頁面：搜尋學伴
@@ -606,9 +787,9 @@ function runSearch(me) {
 function relationButton(me, o) {
   const r = relation(me, o);
   if (r.state === 'partner') return `<a class="btn primary sm" href="#/chat/${o.id}" data-ui-text="聊天">聊天</a><a class="btn soft sm" href="#/schedule" data-ui-text="安排交流">安排交流</a>`;
-  if (r.state === 'sent') return '<button class="btn sm" disabled>已送出邀請</button>';
-  if (r.state === 'received') return '<a class="btn soft sm" href="#/invitations">回覆對方邀請</a>';
-  return `<button class="btn primary sm" data-action="open-invite" data-id="${o.id}">送出學伴邀請</button>`;
+  if (r.state === 'sent') return '<button class="btn sm" disabled data-ui-text="已送出邀請">已送出邀請</button>';
+  if (r.state === 'received') return '<a class="btn soft sm" href="#/invitations" data-ui-text="回覆對方邀請">回覆對方邀請</a>';
+  return `<button class="btn primary sm" data-action="open-invite" data-id="${o.id}" data-ui-text="送出學伴邀請">送出學伴邀請</button>`;
 }
 
 function keywordMatch(o, kw) {
@@ -672,7 +853,7 @@ function discoverCard(me, person, match) {
   const department = person.privacy.showDepartment ? person.department : '';
   return `<article class="card cand discover-card" data-candidate="${esc(person.id)}">
     <div class="discover-person">
-      ${avatar(person, 'sm')}
+      ${profileAvatarLink(person)}
       <div class="discover-identity"><h3><a href="#/user/${esc(person.id)}">${esc(person.name)}</a></h3>
         ${department ? `<p>${esc(department)}</p>` : ''}</div>
       <div class="discover-score"><strong>${esc(uiPercent(match.score))}</strong><span>${searchLabel('條件適配度')}</span></div>
@@ -849,14 +1030,14 @@ function readSearchForm(form) {
 function viewUser(me, id) {
   const o = byId(id);
   if (!o || o.role !== 'user' || o.id === me.id) {
-    return pageHead('找不到使用者') + '<div class="card empty">此使用者不存在。<a href="#/search" data-ui-text="返回搜尋">返回搜尋</a></div>';
+    return pageHead(searchLabel('找不到使用者')) + '<div class="card empty">此使用者不存在。<a href="#/search" data-ui-text="返回搜尋">返回搜尋</a></div>';
   }
   if (me.blocked.includes(o.id)) {
     return pageHead(esc(o.name)) + `<div class="card empty">你已封鎖此使用者。<button class="btn ghost sm" data-action="unblock" data-id="${o.id}" data-ui-text="解除封鎖">解除封鎖</button></div>`;
   }
   const rel = relation(me, o);
   if (o.status !== 'active' || o.blocked.includes(me.id) || (!o.privacy.searchable && rel.state === 'none')) {
-    return pageHead('無法查看') + '<div class="card empty">此使用者目前無法查看。<a href="#/search" data-ui-text="返回搜尋">返回搜尋</a></div>';
+    return pageHead(searchLabel('無法查看')) + '<div class="card empty">此使用者目前無法查看。<a href="#/search" data-ui-text="返回搜尋">返回搜尋</a></div>';
   }
   const partner = rel.state === 'partner';
   const fromSearch = id === searchView.detailId;
@@ -867,8 +1048,8 @@ function viewUser(me, id) {
     + `<section class="card profile-hero">
       ${avatar(o, 'lg')}
       <div class="grow">
-        <h1>${esc(o.name)} ${partner ? '<span class="status st-ok">我的語伴</span>' : ''}</h1>
-        <p class="muted">${o.privacy.showDepartment ? esc(o.department) : '系所未公開'}・加入於 ${new Date(o.createdAt).toLocaleDateString('zh-TW')}</p>
+        <h1>${esc(o.name)} ${partner ? '<span class="status st-ok" data-ui-text="我的語伴">我的語伴</span>' : ''}</h1>
+        <p class="muted">${o.privacy.showDepartment ? esc(o.department) : searchLabel('系所未公開')} · ${searchLabel('加入於 {date}', { date: new Date(o.createdAt).toLocaleDateString(uiLocale) })}</p>
         <div class="hero-actions">${relationButton(me, o)}
           <button class="btn ghost sm" data-action="open-report" data-id="${o.id}">${ICONS.report}${esc(ui('檢舉'))}</button>
           <button class="btn ghost sm" data-action="block" data-id="${o.id}">${ICONS.block}${esc(ui('封鎖'))}</button></div>
@@ -877,7 +1058,7 @@ function viewUser(me, id) {
     </section>
     <div class="grid-2">
       <section class="card">
-        <h2>語言背景</h2>
+        <h2 data-ui-text="語言背景">語言背景</h2>
         <dl class="cand-info">
           <dt data-ui-text="母語">母語</dt><dd>${chips(o.native, 'chip-native')}</dd>
           <dt data-ui-text="學習中">學習中</dt><dd>${learnChips(o)}</dd>
@@ -888,16 +1069,16 @@ function viewUser(me, id) {
         <p class="bio">${o.privacy.showBio ? (esc(o.bio) || '<span class="muted" data-ui-text="尚未填寫">尚未填寫</span>') : '<span class="muted">對方未公開自我介紹</span>'}</p>
       </section>
       <section class="card">
-        <h2>與你的契合條件</h2>
+        <h2 data-ui-text="與你的契合條件">與你的契合條件</h2>
         ${m.reasons.length ? `<ul class="reasons">${m.reasons.map(r => `<li>${ICONS.check}<span>${esc(r)}</span></li>`).join('')}</ul>` : '<p class="muted">目前沒有明顯符合的條件。</p>'}
         <h2 data-ui-text="聯絡方式">聯絡方式</h2>
         ${partner ? `<p class="contact">${ICONS.contact} ${esc(o.contact) || '<span class="muted">對方尚未填寫</span>'}</p>`
-          : '<p class="muted">雙方配對成功後才會顯示聯絡方式。</p>'}
+          : '<p class="muted" data-ui-text="雙方配對成功後才會顯示聯絡方式。">雙方配對成功後才會顯示聯絡方式。</p>'}
       </section>
     </div>
     <section class="card">
       <h2 data-ui-text="可交流時段">可交流時段</h2>
-      ${showAvail ? availCompare(me.availability, o.availability) + (m.common.length ? `<p>共同時段：${slotRanges(m.common).map(t => chip(t, 'chip-ok')).join('')}</p>` : '<p class="muted">目前沒有共同時段。</p>')
+      ${showAvail ? availCompare(me.availability, o.availability) + (m.common.length ? `<p>${searchLabel('共同時段')} · ${slotRanges(m.common).map(range => { const [day, time] = range.split(' '); return chip(`${availabilityDay(C.DAYS.indexOf(day))} ${time}`, 'chip-ok'); }).join('')}</p>` : '<p class="muted">目前沒有共同時段。</p>')
         : '<p class="muted">對方未公開可交流時段，配對成功後即可查看共同時段。</p>'}
     </section>`;
 }
@@ -918,30 +1099,30 @@ function viewInvitations(me, tab = 'received') {
     let actions = '';
     if (i.status === 'pending' && !hidden) {
       actions = tab === 'sent'
-        ? `<button class="btn ghost sm" data-action="inv-cancel" data-id="${i.id}">取消邀請</button>`
-        : `<button class="btn ghost sm" data-action="inv-reject" data-id="${i.id}">婉拒</button>
-           <button class="btn primary sm" data-action="inv-accept" data-id="${i.id}">接受邀請</button>`;
+        ? `<button class="btn ghost sm" data-action="inv-cancel" data-id="${i.id}" data-ui-text="取消邀請">取消邀請</button>`
+        : `<button class="btn ghost sm" data-action="inv-reject" data-id="${i.id}" data-ui-text="婉拒">婉拒</button>
+           <button class="btn primary sm" data-action="inv-accept" data-id="${i.id}" data-ui-text="接受邀請">接受邀請</button>`;
     } else if (i.status === 'accepted' && !hidden) {
-      actions = '<a class="btn soft sm" href="#/schedule">安排交流時間</a>';
+      actions = `<a class="btn soft sm" href="#/schedule">${searchLabel('安排交流')}</a>`;
     }
     return `<li class="card inv">
-      <div class="inv-head">${avatar(o, 'sm')}
+      <div class="inv-head">${hidden ? avatar(o, 'sm') : profileAvatarLink(o)}
         <div class="grow">${hidden ? `<strong>${esc(o.name)}</strong>` : `<a href="#/user/${o.id}"><strong>${esc(o.name)}</strong></a>`}
-          <small class="muted">${tab === 'sent' ? '你送出' : '對方送出'}・${fmtTime(i.createdAt)}${i.updatedAt !== i.createdAt ? `・更新於 ${fmtTime(i.updatedAt)}` : ''}</small></div>
+          <small class="muted">${searchLabel(tab === 'sent' ? '你送出' : '對方送出')} · ${esc(fmtTime(i.createdAt))}${i.updatedAt && i.updatedAt !== i.createdAt ? ` · ${searchLabel('更新於 {date}', { date: fmtTime(i.updatedAt) })}` : ''}</small></div>
         ${statusChip(i.status)}</div>
       <p class="inv-msg">${esc(i.message)}</p>
-      ${i.reply ? `<p class="inv-reply"><b>回覆：</b>${esc(i.reply)}</p>` : ''}
-      ${hidden ? '<p class="muted small">此使用者目前無法互動（已封鎖或帳號停用）。</p>' : ''}
+      ${i.reply ? `<p class="inv-reply"><b data-ui-text="回覆：">回覆：</b>${esc(i.reply)}</p>` : ''}
+      ${hidden ? '<p class="muted small" data-ui-text="此使用者目前無法互動（已封鎖或帳號停用）。">此使用者目前無法互動（已封鎖或帳號停用）。</p>' : ''}
       ${actions ? `<div class="inv-actions">${actions}</div>` : ''}
     </li>`;
   };
 
-  return pageHead(esc(ui('邀請管理')), '查看學伴邀請的處理狀態，接受、婉拒或取消尚未完成的邀請')
+  return pageHead(searchLabel('邀請管理'), searchLabel('查看學伴邀請的處理狀態，接受、婉拒或取消尚未完成的邀請'))
     + `<div class="tabs">
-      <a href="#/invitations" class="${tab !== 'sent' ? 'active' : ''}">收到的邀請${b.inv ? `<span class="badge">${b.inv}</span>` : ''}</a>
-      <a href="#/invitations/sent" class="${tab === 'sent' ? 'active' : ''}">送出的邀請</a></div>`
+      <a href="#/invitations" class="${tab !== 'sent' ? 'active' : ''}">${searchLabel('收到的邀請')}${b.inv ? `<span class="badge">${esc(new Intl.NumberFormat(uiLocale).format(b.inv))}</span>` : ''}</a>
+      <a href="#/invitations/sent" class="${tab === 'sent' ? 'active' : ''}" data-ui-text="送出的邀請">送出的邀請</a></div>`
     + (list.length ? `<ul class="inv-list">${list.map(item).join('')}</ul>`
-      : `<div class="card empty">${tab === 'sent' ? '你還沒有送出任何邀請，<a href="#/search">去搜尋學伴</a>。' : '目前沒有收到邀請。'}</div>`);
+      : `<div class="card empty">${tab === 'sent' ? `${searchLabel('你還沒有送出任何邀請。')} <a href="#/search">${searchLabel('搜尋學伴')}</a>` : searchLabel('目前沒有收到邀請。')}</div>`);
 }
 
 /* ==========================================================
@@ -956,19 +1137,19 @@ function safeUrl(u) {
   } catch { return ''; }
 }
 const joinButton = m => (safeUrl(m.link)
-  ? `<a class="btn primary sm" href="${esc(safeUrl(m.link))}" target="_blank" rel="noopener noreferrer">${ICONS.video} 加入會議</a>` : '');
+  ? `<a class="btn primary sm" href="${esc(safeUrl(m.link))}" target="_blank" rel="noopener noreferrer">${ICONS.video} ${searchLabel('加入會議')}</a>` : '');
 
 function meetingRow(me, m, actions = '') {
   const o = otherOf(m, me);
   const active = m.status === 'proposed' ? !meetingHasStarted(m) : m.status === 'confirmed' && m.date >= todayStr();
   const detail = isOnlineMode(m.mode)
-    ? (safeUrl(m.link) ? '' : (active ? '<span class="warn-text">尚未提供會議連結</span>' : ''))
-    : (m.place ? `<span class="meeting-location">${ICONS.pin}${esc(m.place)}</span>` : (active ? '<span class="warn-text">尚未決定地點</span>' : ''));
-  const editBtn = active ? `<button class="btn ghost sm" data-action="mt-edit" data-id="${m.id}">${ICONS.edit} ${isOnlineMode(m.mode) ? '會議連結' : '地點'}／方式</button>` : '';
-  return `<li class="card meet">
-    <div class="meet-date"><b>${fmtDateLabel(m.date)}</b><span>${slotTime(m.slot)}</span></div>
-    <div class="grow"><div class="meet-who">${avatar(o, 'sm')}<a href="#/user/${o.id}"><strong>${esc(o.name)}</strong></a>${statusChip(m.status === 'proposed' && !active ? 'expired' : m.status)}</div>
-      <small class="muted">${esc(m.mode)}${detail ? `・${detail}` : ''}${m.note ? `・${esc(m.note)}` : ''}・由${m.proposerId === me.id ? '你' : '對方'}提出</small></div>
+    ? (safeUrl(m.link) ? '' : (active ? '<span class="warn-text" data-ui-text="尚未提供會議連結">尚未提供會議連結</span>' : ''))
+    : (m.place ? `<span class="meeting-location">${ICONS.pin}${esc(m.place)}</span>` : (active ? '<span class="warn-text" data-ui-text="尚未決定地點">尚未決定地點</span>' : ''));
+  const editBtn = active ? `<button class="btn ghost sm" data-action="mt-edit" data-id="${m.id}">${ICONS.edit} ${searchLabel(isOnlineMode(m.mode) ? '會議連結／方式' : '地點／方式')}</button>` : '';
+  return `<li class="card meet" id="meeting-${encodeURIComponent(m.id)}" tabindex="-1">
+    <div class="meet-date"><b>${fmtDateLabel(m.date)}</b><span>${meetingTime(m)}</span></div>
+    <div class="grow"><div class="meet-who"><a class="schedule-profile-link" href="#/user/${esc(o.id)}">${avatar(o, 'sm')}<strong>${esc(o.name)}</strong></a>${statusChip(m.status === 'proposed' && !active ? 'expired' : m.status)}</div>
+      <small class="muted">${searchLabel(m.mode)}${detail ? `・${detail}` : ''}${m.note ? `・${esc(m.note)}` : ''} · ${searchLabel(m.proposerId === me.id ? '由你提出' : '由對方提出')}</small></div>
     <div class="meet-actions">${active ? joinButton(m) : ''}${editBtn}${actions}</div>
   </li>`;
 }
@@ -976,44 +1157,150 @@ function meetingRow(me, m, actions = '') {
 /** 會議連結／見面地點欄位（提出時間與修改時共用） */
 function meetingPlaceFields(mode, m = {}) {
   const online = isOnlineMode(mode);
-  return `<label class="field wide f-link" ${online ? '' : 'hidden'}><span>會議連結（Google Meet、Zoom、Teams…）</span>
+  return `<label class="field wide f-link" ${online ? '' : 'hidden'}><span>${searchLabel('會議連結')} (Google Meet, Zoom, Teams…)</span>
       <span class="input-row"><input type="url" name="link" maxlength="500" value="${esc(m.link || '')}" placeholder="https://meet.google.com/xxx-xxxx-xxx">
-      <a class="btn soft sm" href="https://meet.google.com/new" target="_blank" rel="noopener noreferrer" title="在新分頁建立會議，建立後把網址複製貼回來">建立 Google Meet ${ICONS.external}</a></span>
-      <small class="hint">按「建立 Google Meet」會開新分頁，建立後把網址複製貼到這裡。也可以之後再補。</small></label>
-    <label class="field wide f-place" ${online ? 'hidden' : ''}><span>見面地點</span>
-      <input name="place" maxlength="60" value="${esc(m.place || '')}" placeholder="例如：達賢圖書館 1F、綜院一樓咖啡廳"></label>`;
+      <a class="btn soft sm" href="https://meet.google.com/new" target="_blank" rel="noopener noreferrer" title="${searchLabel('建立 Google Meet')}">${searchLabel('建立 Google Meet')} ${ICONS.external}</a></span>
+      <small class="hint">${searchLabel('建立後可將連結貼到這裡，也可以稍後補上。')}</small></label>
+    <label class="field wide f-place" ${online ? 'hidden' : ''}><span><span data-ui-text="見面地點">見面地點</span></span>
+      <input name="place" maxlength="60" value="${esc(m.place || '')}" placeholder="${searchLabel('見面地點')}"></label>`;
 }
 
-function proposeForm(me, o) {
-  const common = sortSlots(intersect(me.availability, o.availability));
+function proposeForm(me, o, common, extrasOpen) {
   if (!common.length) {
     return `<p class="muted">你們目前沒有共同的可交流時段。可以到 <a href="#/profile" data-ui-text="我的語言檔案">我的語言檔案</a> 增加時段，或透過聯絡方式另外討論。</p>`;
   }
-  const busy = new Set(db().meetings
-    .filter(m => ['proposed', 'confirmed'].includes(m.status)
-      && [m.proposerId, m.partnerId].some(x => x === me.id || x === o.id))
-    .map(m => `${m.slot}|${m.date}`));
-  const options = [];
-  common.forEach(k => {
-    const [d] = parseSlot(k);
-    nextDatesForDay(d, 3).forEach(date => {
-      if (!busy.has(`${k}|${date}`)) options.push({ value: `${k}|${date}`, date, label: `${fmtDateLabel(date)} ${slotTime(k)}` });
-    });
-  });
-  options.sort((a, b) => a.date.localeCompare(b.date) || a.value.localeCompare(b.value));
-  if (!options.length) return '<p class="muted">近期的共同時段都已有安排，請等待既有安排結束或增加可交流時段。</p>';
+  const days = [...new Set(common.map(slot => parseSlot(slot)[0]))];
+  const dates = days.flatMap(day => nextDatesForDay(day, 3)).sort();
+  const suggested = dates.flatMap(date => common.filter(slot => parseSlot(slot)[0] === meetingDay(date))
+    .map(slot => ({ date, startMinute: parseSlot(slot)[1] * 60, endMinute: (parseSlot(slot)[1] + 1) * 60 })));
+  const initial = suggested.find(proposal => !proposalConflict(proposal, me, o)) ?? suggested[0];
+  const initialRanges = slotRanges(common.filter(slot => parseSlot(slot)[0] === meetingDay(initial.date)))
+    .map(range => range.split(' ')[1]).join(' / ');
+  const feedbackId = 'proposal-time-' + encodeURIComponent(o.id);
   // 列出全部交流方式，雙方都偏好的排前面並標示
   const modes = intersect(me.modes, o.modes);
   const ordered = [...modes, ...C.MODES.filter(x => !modes.includes(x))];
-  const modeOpts = ordered.map(x => `<option value="${esc(x)}">${esc(x)}${modes.includes(x) ? '（雙方都偏好）' : ''}</option>`).join('');
-  return `<form class="propose" data-form="propose" data-partner="${o.id}">
-    <label class="field"><span>交流時間（僅列出共同時段）</span><select name="when" required>${options.map(x => `<option value="${x.value}">${x.label}</option>`).join('')}</select></label>
-    <label class="field"><span data-ui-text="交流方式">交流方式</span><select name="mode">${modeOpts}</select></label>
-    ${meetingPlaceFields(ordered[0])}
-    <label class="field wide"><span>備註</span><input name="note" maxlength="100" placeholder="例如：想練習的主題、先中文後日文"></label>
-    <button class="btn primary" type="submit">提出交流時間</button>
+  const modeOpts = ordered.map(x => `<option value="${esc(x)}">${searchLabel(x)}${modes.includes(x) ? `（${searchLabel('雙方都偏好')}）` : ''}</option>`).join('');
+  return `<form class="propose" data-form="propose" data-partner="${o.id}" novalidate>
+    <div class="proposal-fields proposal-basics">
+      <label class="field"><span>${searchLabel('交流日期')}</span><select name="date" required>
+        ${dates.map(date => `<option value="${date}" ${date === initial.date ? 'selected' : ''}>${esc(fmtDateLabel(date))}</option>`).join('')}
+      </select></label>
+      <label class="field"><span>${searchLabel('交流方式')}</span><select name="mode">${modeOpts}</select></label>
+    </div>
+    <fieldset class="proposal-time" aria-describedby="${feedbackId}-format ${feedbackId}-hint ${feedbackId}-error">
+      <div class="proposal-fields">
+        ${[['startTime', '開始時間', initial.startMinute], ['endTime', '結束時間', initial.endMinute]].map(([name, label, minute]) => `
+          <div class="proposal-clock-field">
+            <label class="field"><span>${searchLabel(label)}</span>
+              <input name="${name}" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="5"
+                placeholder="HH:MM" value="${clockValue(minute)}" required>
+            </label>
+            <button type="button" class="icon-btn" data-action="proposal-wheel" data-field="${name}"
+              aria-label="${searchLabel(label)} · ${searchLabel('用輪盤選擇時間')}" aria-haspopup="dialog" title="${searchLabel('用輪盤選擇時間')}">${ICONS.clock}</button>
+          </div>`).join('')}
+      </div>
+      <p id="${feedbackId}-format" class="hint proposal-time-hint">${searchLabel('24 小時制，可輸入 0830 或 08:30。')}</p>
+      <p id="${feedbackId}-hint" class="hint proposal-time-hint">${searchLabel('共同時段')} · ${esc(initialRanges)}</p>
+      <p id="${feedbackId}-error" class="proposal-time-error" role="alert" hidden></p>
+    </fieldset>
+    <details class="proposal-extras" ${extrasOpen ? 'open' : ''}>
+      <summary>${searchLabel('地點、連結與備註（選填）')}</summary>
+      ${meetingPlaceFields(ordered[0])}
+      <label class="field"><span><span data-ui-text="備註">備註</span></span><input name="note" maxlength="100" placeholder="${searchLabel('備註')}"></label>
+    </details>
+    <div class="proposal-footer"><button class="btn primary" type="submit">${searchLabel('提出交流時間')}</button></div>
   </form>`;
 }
+
+function schedulePartnerPrefs(me) {
+  const saved = readFontSettings('nc2meetu.schedulePartners.' + me.id);
+  return {
+    pinned: new Set(Array.isArray(saved.pinned) ? saved.pinned : []),
+    order: Array.isArray(saved.order) ? saved.order : [],
+  };
+}
+
+function saveSchedulePartnerOrder(list, me) {
+  const rows = [...list.children];
+  try {
+    localStorage.setItem('nc2meetu.schedulePartners.' + me.id, JSON.stringify({
+      order: rows.map(row => row.dataset.partnerRow),
+      pinned: rows.filter(row => row.dataset.pinned === 'true').map(row => row.dataset.partnerRow),
+    }));
+  } catch {
+    toast('無法儲存在此瀏覽器', 'error');
+  }
+}
+
+function moveSchedulePartner(row, before, me) {
+  const list = row.parentElement;
+  if (before !== row && row.nextElementSibling !== before) list.insertBefore(row, before);
+  saveSchedulePartnerOrder(list, me);
+  document.getElementById('schedule-sort-status').textContent = ui('{name} 已移到第 {position} 位', {
+    name: row.querySelector('.schedule-partner > summary strong').textContent,
+    position: new Intl.NumberFormat(uiLocale).format([...list.children].indexOf(row) + 1),
+  });
+}
+
+let scheduleDrag = null;
+document.addEventListener('pointermove', e => {
+  if (e.pointerType !== 'mouse' && e.pointerType !== 'pen') return;
+  const tab = e.target.closest('.settings-nav a');
+  if (!tab) return;
+  const rect = tab.getBoundingClientRect();
+  tab.style.setProperty('--pointer-x', (e.clientX - rect.left) + 'px');
+  tab.style.setProperty('--pointer-y', (e.clientY - rect.top) + 'px');
+  tab.setAttribute('data-pointer', '');
+}, { passive: true });
+document.addEventListener('pointerout', e => {
+  const tab = e.target.closest('.settings-nav a');
+  if (tab && !tab.contains(e.relatedTarget)) tab.removeAttribute('data-pointer');
+});
+
+document.addEventListener('pointerdown', e => {
+  const handle = e.target.closest('[data-schedule-drag]');
+  if (!handle || e.button !== 0 || !e.isPrimary) return;
+  handle.setPointerCapture(e.pointerId);
+  scheduleDrag = { row: handle.closest('[data-partner-row]'), pointerId: e.pointerId, target: null };
+});
+document.addEventListener('pointermove', e => {
+  if (!scheduleDrag || e.pointerId !== scheduleDrag.pointerId) return;
+  const { row, target: previous } = scheduleDrag;
+  previous?.removeAttribute('data-drop');
+  const target = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-partner-row]');
+  const allowed = target && target !== row && target.parentElement === row.parentElement && target.dataset.pinned === row.dataset.pinned;
+  scheduleDrag.target = allowed ? target : null;
+  if (allowed) {
+    const box = target.getBoundingClientRect();
+    target.dataset.drop = e.clientY < box.top + box.height / 2 ? 'before' : 'after';
+  }
+});
+function finishScheduleDrag(e) {
+  if (!scheduleDrag || e.pointerId !== scheduleDrag.pointerId) return;
+  const { row, target } = scheduleDrag;
+  scheduleDrag = null;
+  if (!target) return;
+  const before = target.dataset.drop === 'before' ? target : target.nextElementSibling;
+  target.removeAttribute('data-drop');
+  const me = currentUser();
+  if (e.type === 'pointerup' && me && target.isConnected && row.isConnected) moveSchedulePartner(row, before, me);
+}
+document.addEventListener('pointerup', finishScheduleDrag);
+document.addEventListener('pointercancel', finishScheduleDrag);
+document.addEventListener('lostpointercapture', finishScheduleDrag);
+document.addEventListener('keydown', e => {
+  if (!e.target.matches('[data-schedule-drag]') || !['ArrowUp', 'ArrowDown'].includes(e.key)) return;
+  const row = e.target.closest('[data-partner-row]');
+  const up = e.key === 'ArrowUp';
+  const sibling = up ? row.previousElementSibling : row.nextElementSibling;
+  const me = currentUser();
+  e.preventDefault();
+  if (me && sibling?.dataset.pinned === row.dataset.pinned) {
+    moveSchedulePartner(row, up ? sibling : sibling.nextElementSibling, me);
+    e.target.focus({ preventScroll: true });
+  }
+});
 
 function viewSchedule(me) {
   const mine = myMeetings(me).filter(m => otherOf(m, me));
@@ -1023,9 +1310,17 @@ function viewSchedule(me) {
   const upcoming = upcomingMeetings(me);
   const history = mine.filter(m => m.status === 'proposed' ? meetingHasStarted(m) : m.status !== 'confirmed' || m.date < today)
     .sort((a, b) => b.date.localeCompare(a.date));
-  const partners = partnersOf(me);
+  const { pinned, order } = schedulePartnerPrefs(me);
+  const positions = new Map(order.map((id, index) => [id, index]));
+  const rank = o => positions.get(o.id) ?? order.length;
+  const partners = partnersOf(me).sort((a, b) =>
+    Number(pinned.has(b.id)) - Number(pinned.has(a.id)) || rank(a) - rank(b));
 
-  return pageHead(esc(ui('交流安排')), '查看與語伴的共同時段，提出並確認交流時間')
+  const openPartner = document.querySelector('.schedule-partner[open]');
+  const openId = openPartner?.dataset.partner;
+  const comparisonOpen = openPartner?.querySelector('.schedule-compare')?.open;
+  const extrasOpen = openPartner?.querySelector('.proposal-extras')?.open;
+  return pageHead(esc(ui('交流安排')), searchLabel('查看與語伴的共同時段，提出並確認交流時間'))
     + `<section aria-labelledby="meeting-inbox-title"><h2 id="meeting-inbox-title" tabindex="-1" class="sec-title">${ICONS.clock} ${esc(ui('待我確認的交流'))}</h2>
       ${toConfirm.length ? `<ul class="meet-list">${toConfirm.map(m => meetingRow(me, m,
         `<button class="btn ghost sm" data-action="mt-decline" data-id="${esc(m.id)}">${esc(ui('婉拒'))}</button><button class="btn primary sm" data-action="mt-confirm" data-id="${esc(m.id)}">${esc(ui('確認時間'))}</button>`)).join('')}</ul>`
@@ -1033,19 +1328,43 @@ function viewSchedule(me) {
     + `<section><h2 id="meeting-upcoming-title" tabindex="-1" class="sec-title">${ICONS.check} ${esc(ui('已確認的交流'))}</h2>${upcoming.length
       ? `<ul class="meet-list">${upcoming.map(m => meetingRow(me, m, `<button class="btn ghost sm" data-action="mt-cancel" data-id="${m.id}" data-ui-text="取消">取消</button>`)).join('')}</ul>`
       : `<div class="card empty">${esc(ui('目前沒有已確認的交流。'))}</div>`}</section>`
-    + (myProposals.length ? `<section><h2 class="sec-title">${ICONS.send} 我提出、等待對方確認</h2><ul class="meet-list">${myProposals.map(m => meetingRow(me, m,
-      `<button class="btn ghost sm" data-action="mt-cancel" data-id="${m.id}">撤回</button>`)).join('')}</ul></section>` : '')
-    + `<section><h2 class="sec-title">${ICONS.partners} 我的語伴與共同時段</h2>
-      ${partners.length ? partners.map(o => {
+    + (myProposals.length ? `<section><h2 class="sec-title">${ICONS.send} ${searchLabel('我提出、等待對方確認')}</h2><ul class="meet-list">${myProposals.map(m => meetingRow(me, m,
+      `<button class="btn ghost sm" data-action="mt-cancel" data-id="${m.id}"><span data-ui-text="撤回">撤回</span></button>`)).join('')}</ul></section>` : '')
+    + `<section aria-labelledby="schedule-partners-title"><h2 id="schedule-partners-title" class="sec-title">${ICONS.partners} ${searchLabel('我的語伴與共同時段')}</h2>
+      ${partners.length ? `<p id="schedule-sort-help" class="discover-sr-only">${searchLabel('拖曳或按上下方向鍵調整組內順序。')}</p>
+        <p id="schedule-sort-status" class="discover-sr-only" role="status"></p>
+        <ul class="schedule-partner-list">${partners.map(o => {
         const common = sortSlots(intersect(me.availability, o.availability));
-        return `<details class="card partner" ${partners.length === 1 ? 'open' : ''}>
-          <summary>${avatar(o, 'sm')}<div class="grow"><strong>${esc(o.name)}</strong>
-            <small class="muted">母語 ${esc(o.native.join('、'))}・${common.length} 小時共同時段・聯絡方式：${esc(o.contact) || '未填寫'}</small></div><span class="chev">${ICONS.chevron}</span></summary>
-          <div class="partner-body"><p><a class="btn soft sm" href="#/chat/${o.id}">和 ${esc(o.name)} 聊天</a></p>${availCompare(me.availability, o.availability)}${proposeForm(me, o)}</div>
-        </details>`;
-      }).join('') : '<div class="card empty">還沒有配對成功的語伴。<a href="#/search">去搜尋學伴</a>，對方接受邀請後就能在這裡安排交流。</div>'}
+        const open = openId === o.id;
+        const compare = open && comparisonOpen;
+        const status = common.length ? searchLabel('每週有 {count} 小時共同時段', { count: new Intl.NumberFormat(uiLocale).format(common.length) })
+          : searchLabel('目前沒有共同時段');
+        return `<li class="schedule-partner-row" data-partner-row="${esc(o.id)}" data-pinned="${pinned.has(o.id)}">
+          <details class="card partner schedule-partner" name="schedule-partners" data-partner="${esc(o.id)}" ${open ? 'open' : ''}>
+          <summary>${profileAvatarLink(o)}<span class="grow"><a href="#/user/${esc(o.id)}"><strong>${esc(o.name)}</strong></a>
+            <small class="muted">${status}</small></span>
+            <span class="schedule-partner-action">${searchLabel(common.length ? '安排交流' : '共同時段')}${ICONS.chevron}</span></summary>
+          <div class="partner-body">
+            ${proposeForm(me, o, common, open && extrasOpen)}
+            <div class="schedule-partner-tools">
+              <a class="btn ghost sm" href="#/chat/${esc(o.id)}">${searchLabel('聊天')}</a>
+              <a class="btn ghost sm" href="#/user/${esc(o.id)}">${searchLabel('查看個人檔案')}</a>
+            </div>
+            <details class="schedule-compare" ${compare ? 'open' : ''}>
+              <summary>${searchLabel('比較每週時段')}</summary>
+              <div class="schedule-compare-body">${compare ? availCompare(me.availability, o.availability) : ''}</div>
+            </details>
+          </div>
+        </details>
+        <div class="schedule-order-controls">
+          <button type="button" class="icon-btn" data-action="pin-schedule-partner" aria-pressed="${pinned.has(o.id)}"
+            aria-label="${searchLabel('置頂語伴')} ${esc(o.name)}" title="${searchLabel('置頂語伴')}">${ICONS.pinPartner}</button>
+          <button type="button" class="icon-btn" data-schedule-drag aria-describedby="schedule-sort-help"
+            aria-label="${searchLabel('調整排序：{name}', { name: o.name })}" title="${searchLabel('拖曳或按上下方向鍵調整組內順序。')}">${ICONS.grip}</button>
+        </div></li>`;
+      }).join('')}</ul>` : `<div class="card empty">${searchLabel('目前沒有已配對的語伴。')} <a href="#/search">${searchLabel('搜尋學伴')}</a></div>`}
     </section>`
-    + (history.length ? `<details class="card history"><summary>${ICONS.archive} 歷史紀錄（${history.length}）</summary><ul class="meet-list">${history.map(m => meetingRow(me, m)).join('')}</ul></details>` : '');
+    + (history.length ? `<details class="card history"><summary>${ICONS.archive} ${searchLabel('歷史紀錄（{count}）', { count: new Intl.NumberFormat(uiLocale).format(history.length) })}</summary><ul class="meet-list">${history.map(m => meetingRow(me, m)).join('')}</ul></details>` : '');
 }
 
 /* ==========================================================
@@ -1056,22 +1375,27 @@ function fmtChatDay(t) {
   const d = new Date(t);
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const diff = Math.round((today - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 86400000);
-  if (diff === 0) return '今天';
-  if (diff === 1) return '昨天';
-  return `${d.getMonth() + 1}/${d.getDate()}（${'日一二三四五六'[d.getDay()]}）`;
+  if (diff === 0) return ui('今天');
+  if (diff === 1) return ui('昨天');
+  return fmtDateLabel(fmtDate(d));
 }
 
 function chatListHtml(me, activeId) {
   const partners = partnersOf(me)
     .map(o => ({ o, info: chatInfo(me, o) }))
     .sort((a, b) => b.info.last - a.info.last);
-  if (!partners.length) return '<div class="empty">還沒有語伴。<a href="#/search">去搜尋學伴</a>，配對成功後就能聊天。</div>';
-  return partners.map(({ o, info }) => `
-    <a class="chat-item ${o.id === activeId ? 'active' : ''}" href="#/chat/${o.id}">
+  if (!partners.length) return `<div class="empty">${searchLabel('目前沒有已配對的語伴。')} <a href="#/search">${searchLabel('搜尋學伴')}</a></div>`;
+  return partners.map(({ o, info }) => {
+    const active = o.id === activeId;
+    const destination = active ? 'user' : 'chat';
+    const profileLabel = active ? searchLabel('查看 {name} 的個人檔案', { name: o.name }) : '';
+    return `<a class="chat-item ${active ? 'active' : ''}" href="#/${destination}/${esc(o.id)}"
+      ${active ? `title="${profileLabel}" aria-label="${profileLabel}"` : ''}>
       ${avatar(o, 'sm')}
-      <span class="grow"><strong>${esc(o.name)}</strong><small class="muted">${info.last ? `${fmtChatDay(info.last)} ${fmtClock(info.last)}` : '還沒有訊息'}</small></span>
-      ${info.unread ? '<span class="dot" aria-label="有未讀訊息"></span>' : ''}
-    </a>`).join('');
+      <span class="grow"><strong>${esc(o.name)}</strong><small class="muted">${info.last ? `${esc(fmtChatDay(info.last))} ${fmtClock(info.last)}` : searchLabel('還沒有訊息')}</small></span>
+      ${info.unread ? `<span class="dot" aria-label="${searchLabel('有未讀訊息')}"></span>` : ''}
+    </a>`;
+  }).join('');
 }
 
 function chatScript(value) {
@@ -1115,14 +1439,19 @@ function chatReplyQuote(message, me, other) {
   return `<button type="button" class="chat-quote" data-action="jump-chat-reply"
     data-id="${esc(message.id)}" aria-label="${esc(ui('跳到原始訊息'))}">
     <strong>${esc(replyAuthor(message, me, other))}</strong>
-    <span dir="auto">${chatMessageText(replyExcerpt(message.text))}</span>
+    <span dir="auto">${message.recalled ? esc(ui('訊息已收回')) : chatMessageText(replyExcerpt(message.text))}</span>
   </button>`;
 }
 
 function chatReplyPreview(form) {
   if (!form) return;
   const preview = form.querySelector('.chat-reply-preview');
-  const draft = chatReplyDraft?.otherId === form.dataset.id ? chatReplyDraft : null;
+  const me = currentUser();
+  let draft = chatReplyDraft?.otherId === form.dataset.id ? chatReplyDraft : null;
+  if (me && draft && Store.chatMessages(Store.pairId(me.id, form.dataset.id))
+    ?.some(item => item.id === draft.message.id && item.recalled)) {
+    draft = chatReplyDraft = null;
+  }
   preview.hidden = !draft;
   preview.innerHTML = draft ? `<div aria-live="polite">
     <strong>${esc(ui('正在回覆 {name}', { name: draft.author }))}</strong>
@@ -1133,10 +1462,10 @@ function chatReplyPreview(form) {
 function chatMessagesHtml(me, o) {
   const pid = Store.pairId(me.id, o.id);
   const msgs = Store.chatMessages(pid);
-  if (Store.chatError(pid)) return '<p class="empty">無法讀取聊天紀錄，請重新整理後再試。</p>';
+  if (Store.chatError(pid)) return '<p class="empty" data-ui-text="無法讀取聊天紀錄，請重新整理後再試。">無法讀取聊天紀錄，請重新整理後再試。</p>';
   if (msgs === null) return '<p class="empty"><span class="spinner sm"></span></p>';
   if (!msgs.length) {
-    return `<div class="chat-empty">你和 ${esc(o.name)} 已經配對成功！<br>打聲招呼，約個時間開始語言交換吧。</div>`;
+    return `<div class="chat-empty">${searchLabel('你和 {name} 已經配對成功！', { name: o.name })}<br>${searchLabel('打聲招呼，約個時間開始語言交換吧。')}</div>`;
   }
   const messagesById = new Map(msgs.map(message => [message.id, message]));
   let lastDay = '';
@@ -1146,10 +1475,14 @@ function chatMessagesHtml(me, o) {
     lastDay = day;
     const mine = m.senderId === me.id;
     return `${sep}<div class="msg ${mine ? 'mine' : 'theirs'}" data-message-id="${esc(m.id)}" tabindex="-1">
-      <div class="bubble" dir="auto">${m.replyTo ? chatReplyQuote(messagesById.get(m.replyTo), me, o) : ''}${chatMessageText(m.text)}</div>
+      ${m.recalled
+        ? `<div class="bubble chat-recalled">${esc(ui('訊息已收回'))}</div>`
+        : `<div class="bubble" dir="auto">${m.replyTo ? chatReplyQuote(messagesById.get(m.replyTo), me, o) : ''}${chatMessageText(m.text)}</div>`}
       <div class="chat-message-meta"><time>${fmtClock(m.createdAt)}</time>
-        <button type="button" class="chat-reply-button" data-action="reply-chat" data-id="${esc(m.id)}"
-          title="${esc(ui('回覆訊息'))}" aria-label="${esc(ui('回覆訊息'))}">${ICONS.reply}</button></div>
+        ${m.recalled ? '' : `<button type="button" class="chat-reply-button" data-action="reply-chat" data-id="${esc(m.id)}"
+          title="${esc(ui('回覆訊息'))}" aria-label="${esc(ui('回覆訊息'))}">${ICONS.reply}</button>
+        ${mine ? `<button type="button" class="chat-reply-button" data-action="recall-chat" data-id="${esc(m.id)}"
+          title="${esc(ui('收回訊息'))}" aria-label="${esc(ui('收回訊息'))}">${ICONS.recall}</button>` : ''}`}</div>
     </div>`;
   }).join('');
 }
@@ -1159,27 +1492,27 @@ function viewChat(me, otherId) {
   const ok = o && partnersOf(me).some(p => p.id === o.id);
   let conv;
   if (otherId && !ok) {
-    conv = '<div class="chat-placeholder">只能和配對成功的語伴聊天。<br><a href="#/chat">返回聊天列表</a></div>';
+    conv = '<div class="chat-placeholder"><span data-ui-text="只能和配對成功的語伴聊天。">只能和配對成功的語伴聊天。</span><br><a href="#/chat" data-ui-text="返回聊天列表">返回聊天列表</a></div>';
   } else if (!o) {
-    conv = '<div class="chat-placeholder">選擇一位語伴開始聊天</div>';
+    conv = '<div class="chat-placeholder" data-ui-text="選擇一位語伴開始聊天">選擇一位語伴開始聊天</div>';
   } else {
     Store.openChat(Store.pairId(me.id, o.id));
     conv = `<header class="chat-head">
         <a class="link-btn chat-back" href="#/chat" aria-label="${esc(ui('返回聊天列表'))}">${ICONS.back}</a>
-        ${avatar(o, 'sm')}<a class="grow" href="#/user/${o.id}"><strong>${esc(o.name)}</strong><small class="muted">母語 ${esc(o.native.join('、') || '未填寫')}</small></a>
+        ${profileAvatarLink(o)}<a class="grow" href="#/user/${o.id}"><strong>${esc(o.name)}</strong><small class="muted">${searchLabel('母語：{languages}', { languages: localizedLanguages(o.native) || ui('未填寫') })}</small></a>
         <a class="btn soft sm" href="#/schedule" data-ui-text="安排交流">安排交流</a>
         <button class="icon-btn" data-action="open-report" data-id="${o.id}" title="${esc(ui('檢舉'))}" aria-label="${esc(ui('檢舉'))}">${ICONS.report}</button>
       </header>
       <div class="chat-messages" id="chat-messages">${chatMessagesHtml(me, o)}</div>
       <form class="chat-form" data-form="chat" data-id="${o.id}">
         <div class="chat-reply-preview" hidden></div>
-        <textarea name="text" dir="auto" rows="1" maxlength="1000" placeholder="輸入訊息…" title="Enter 送出，Shift+Enter 換行" aria-label="訊息"></textarea>
-        <button class="btn primary" type="submit">送出</button>
+        <textarea name="text" dir="auto" rows="1" maxlength="1000" placeholder="${searchLabel('輸入訊息…')}" title="${searchLabel('Enter 送出，Shift+Enter 換行')}" aria-label="${searchLabel('訊息')}"></textarea>
+        <button class="btn primary" type="submit" data-ui-text="送出">送出</button>
       </form>`;
   }
   return `<div class="chat-layout ${ok ? 'has-conv' : ''}">
     <aside class="card chat-list"><h2 data-ui-text="聊天">聊天</h2><div id="chat-list">${chatListHtml(me, ok ? o.id : null)}</div>
-      <p class="hint">聊天內容只有你和語伴看得到。請勿在聊天中分享密碼或金融資訊。</p></aside>
+      <p class="hint" data-ui-text="聊天內容只有你和語伴看得到。請勿在聊天中分享密碼或金融資訊。">聊天內容只有你和語伴看得到。請勿在聊天中分享密碼或金融資訊。</p></aside>
     <section class="card chat-conv">${conv}</section>
   </div>`;
 }
@@ -1211,6 +1544,7 @@ function refreshChatPartial() {
   if (box && o) {
     const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
     box.innerHTML = chatMessagesHtml(me, o);
+    chatReplyPreview(document.querySelector('.chat-form'));
     if (nearBottom) box.scrollTop = box.scrollHeight;
     afterChatRender(me, param, true);
   }
@@ -1387,6 +1721,9 @@ const THEME_GROUPS = [
     ['espresso-mauve', 'Espresso / Mauve'],
   ]],
 ];
+THEME_GROUPS.forEach(([, themes], index) => {
+  themes.push(...EDITORIAL_THEME_GROUPS[index].map(([id, name]) => [id, name]));
+});
 const THEMES = THEME_GROUPS.flatMap(([, themes]) => themes);
 const THEME_KEY = 'nc2meetu.theme';
 const APPEARANCE_DEFAULT_KEY = 'nc2meetu.appearanceDefault';
@@ -1417,7 +1754,10 @@ applyUiSize(readFontPreference(UI_SIZE_KEY, 'default'));
 let managedFontLocale;
 let fontPanelOpen = false;
 let sizePanelOpen = false;
-let themeCategory = 'recommended';
+let themeCategory;
+let themeSearch = '';
+let themeFavoritesOnly = false;
+const THEME_FAVORITES_KEY = 'nc2meetu.themeFavorites';
 const fontSelectionRequests = new Map();
 
 function settingsStatus(message) {
@@ -1453,7 +1793,7 @@ function applyAppearancePreset({ theme, size, fonts }, action, message) {
   const themeSaved = storeAppearance(THEME_KEY, applyTheme(theme));
   const sizeSaved = storeAppearance(UI_SIZE_KEY, applyUiSize(size));
   const fontsSaved = saveFontPreferences();
-  themeCategory = 'recommended';
+  themeCategory = undefined;
   refresh();
   settingsStatus(themeSaved && sizeSaved && fontsSaved ? message : '無法儲存在此瀏覽器');
   document.querySelector(`[data-action="${action}"]`)?.focus({ preventScroll: true });
@@ -1532,8 +1872,6 @@ function sizeControl() {
   </details>`;
 }
 
-const RECOMMENDED_THEMES = ['black-garnet', 'magenta-lime', 'grape-acid-yellow', 'lilac-ice', 'rose-vanilla', 'ink-emerald'];
-const NEW_THEMES = new Set(["cranberry-gold", "raspberry-cream", "watermelon-peach", "papaya-pink", "vermilion-sand", "rose-vanilla", "saffron-mahogany", "petrol-orchid", "emerald-aquamarine", "royal-blue-silver", "lilac-ice", "mint-lavender", "indigo-silver", "teal-chartreuse", "magenta-lime", "ultramarine-orange", "grape-acid-yellow", "fuchsia-cyan", "burgundy-celadon", "crimson-lilac", "coral-violet", "black-garnet", "charcoal-amethyst", "ink-emerald", "bone-burgundy", "ash-violet", "pearl-rose", "espresso-mauve"]);
 
 // Hue order follows the visible palette, with each family arranged light to deep.
 const THEME_DISPLAY_ORDER = new Map([
@@ -1548,37 +1886,86 @@ const THEME_DISPLAY_ORDER = new Map([
   'porcelain', 'pearl', 'pearl-rose', 'oat', 'oyster-teal', 'silver', 'stone', 'taupe', 'cocoa', 'latte-plum', 'bone-burgundy', 'ash-violet', 'espresso-mauve', 'mono', 'ink-emerald', 'graphite', 'ink-rose', 'charcoal-amethyst', 'onyx', 'black-garnet', // neutral
 ].map((id, index) => [id, index]));
 
-function themeCards() {
+function galleryThemeName(name) {
+  return uiLocale === 'zh-Hant-TW' ? EDITORIAL_THEME_NAMES.get(name) ?? uiThemeName(name) : uiThemeName(name);
+}
+
+function favoriteThemes() {
+  const stored = readFontSettings(THEME_FAVORITES_KEY);
+  return new Set(Array.isArray(stored) ? stored.filter(id => THEME_HUES.has(id)) : []);
+}
+
+function themeSearchMatcher(query) {
+  const normalize = value => value.normalize('NFKD').replace(/\p{Mark}/gu, '').toLocaleLowerCase(uiLocale);
+  const colorAliases = Object.entries(THEME_COLOR_TERMS).map(([hue, aliases]) =>
+    [hue, normalize(aliases).split(' ').map(alias => alias.replaceAll('-', ' '))]);
+  const normalized = normalize(query);
+  const huesFor = term => colorAliases.filter(([, aliases]) => aliases.includes(term)).map(([hue]) => hue);
+  const fullColor = huesFor(normalized);
+  const terms = fullColor.length ? [normalized] : normalized.split(/\s+/);
+  const rules = terms.map(term => [term, huesFor(term)]);
+  return (id, name) => {
+    const hues = THEME_HUES.get(id);
+    const labels = [name, galleryThemeName(name), EDITORIAL_THEME_NAMES.get(name), THEME_NAMES.get(name)?.[0]];
+    const index = normalize(labels.filter(Boolean).join(' '));
+    return rules.every(([term, colors]) => colors.length
+      ? colors.some(hue => hues.includes(hue))
+      : index.includes(term));
+  };
+}
+
+function themeResults(themes) {
   const selected = document.documentElement.dataset.theme;
-  const selectedName = uiThemeName(THEMES.find(([id]) => id === selected)[1]);
-  const categories = [
-    ['recommended', '推薦', THEMES.filter(([id]) => id === selected || RECOMMENDED_THEMES.includes(id))],
-    ['new', '新配色', THEMES.filter(([id]) => NEW_THEMES.has(id))],
-    ...THEME_GROUPS.map(([group, themes]) => [group, group, themes]),
-    ['all', '全部', THEMES],
-  ];
-  const choices = [...(categories.find(([id]) => id === themeCategory)?.[2] ?? THEMES)];
+  const query = themeSearch.trim();
+  const favorites = favoriteThemes();
+  const candidates = query || themeFavoritesOnly ? THEMES : themes;
+  const matches = query ? themeSearchMatcher(query) : null;
+  const choices = candidates.filter(([id, title]) =>
+    (!themeFavoritesOnly || favorites.has(id)) && (!matches || matches(id, title)));
   const order = id => THEME_DISPLAY_ORDER.get(id) ?? THEMES.length;
   choices.sort(([a], [b]) => order(a) - order(b));
-  return `<legend>${esc(ui('色系'))}</legend>
-    <div class="theme-picker-summary">
-      <p class="hint" id="theme-current">${esc(ui('目前主題：{name}', { name: selectedName }))}</p>
-      <p class="hint theme-results-count" role="status">${esc(ui('顯示 {shown}／{total} 組色系', { shown: choices.length, total: THEMES.length }))}</p>
-    </div>
-    <div class="settings-theme-categories" aria-label="${esc(ui('色系'))}">
-      ${categories.map(([value, label, themes]) =>
-        `<button type="button" class="btn sm" data-action="theme-category" data-value="${esc(value)}" aria-pressed="${value === themeCategory}">${esc(ui(label))} <span class="theme-category-count">${themes.length}</span></button>`).join('')}
-    </div>
-    <div class="settings-theme-grid">${choices.map(([id, label]) => `
-      <label class="settings-theme-card">
-        <input type="radio" name="appearance-theme" value="${id}" ${selected === id ? 'checked' : ''}>
-        <span class="settings-theme-mini" data-theme="${id}" aria-hidden="true">
+  return `<p class="hint theme-results-count" role="status">${searchLabel('顯示 {shown}／{total} 組色系', { shown: choices.length, total: THEMES.length })}</p>
+    ${choices.length ? `<div class="settings-theme-grid">${choices.map(([id, label]) => {
+      const name = galleryThemeName(label);
+      return `<article class="settings-theme-card settings-theme-entry ${THEME_HUES.get(id).map(hue => 'theme-hue-' + hue).join(' ')}">
+        <label class="settings-theme-mini" data-theme="${id}" for="appearance-theme-${id}" aria-hidden="true">
           <span class="settings-theme-sidebar"><i></i><i></i><i></i></span>
           <span class="settings-theme-content"><i></i><i></i><i></i></span>
-        </span>
-        <span>${esc(uiThemeName(label))}</span>
-      </label>`).join('')}
-    </div>`;
+        </label>
+        <label class="theme-caption">
+          <span>${esc(name)}</span>
+          <input id="appearance-theme-${id}" type="radio" name="appearance-theme" value="${id}" ${selected === id ? 'checked' : ''}>
+        </label>
+        <button type="button" class="btn ghost sm theme-favorite" data-action="favorite-theme" data-value="${id}"
+          aria-pressed="${favorites.has(id)}" aria-label="${searchLabel('收藏主題：{name}', { name })}">${ICONS.favorite}</button>
+      </article>`;
+    }).join('')}</div>`
+      : `<p class="hint">${searchLabel(themeFavoritesOnly && !query ? '尚未收藏任何主題。' : '目前沒有符合的色系。')}</p>`}`;
+}
+
+function activeThemeGroup() {
+  return THEME_GROUPS.find(([group]) => group === themeCategory)
+    ?? THEME_GROUPS.find(([, entries]) => entries.some(([id]) => id === document.documentElement.dataset.theme))
+    ?? THEME_GROUPS[0];
+}
+
+function themeCards() {
+  const [activeGroup, themes] = activeThemeGroup();
+  const selected = document.documentElement.dataset.theme;
+  const name = galleryThemeName(THEMES.find(([id]) => id === selected)[1]);
+  const browsingGroup = !themeSearch.trim() && !themeFavoritesOnly;
+  return `<legend>${searchLabel('色系')}</legend>
+    <p class="hint" id="theme-current">${searchLabel('目前主題：{name}', { name })}</p>
+    <div class="settings-theme-categories" aria-label="${searchLabel('色系')}">
+      ${THEME_GROUPS.map(([value, entries]) =>
+        `<button type="button" class="btn sm" data-action="theme-category" data-value="${esc(value)}" aria-pressed="${browsingGroup && value === activeGroup}">${searchLabel(value)} <span class="theme-category-count">${entries.length}</span></button>`).join('')}
+    </div>
+    <div class="theme-toolbar">
+      <label class="field"><span>${searchLabel('搜尋主題或顏色')}</span>
+        <input type="search" id="theme-search" value="${esc(themeSearch)}"></label>
+      <button type="button" class="btn sm" data-action="toggle-theme-favorites" aria-pressed="${themeFavoritesOnly}">${ICONS.favorite} ${searchLabel('收藏')}</button>
+    </div>
+    <div id="theme-results">${themeResults(themes)}</div>`;
 }
 
 function refreshThemeCards(focusSelector) {
@@ -1618,9 +2005,10 @@ function viewSettings(me, requested) {
   const pages = [['appearance', '外觀與閱讀', appearanceSettings], ['language', '語言', languageSettings]];
   if (me.role !== 'admin') pages.push(['privacy', '隱私與安全', () => privacySettings(me)], ['account', '帳號', accountSettings]);
   const selected = pages.find(([id]) => id === requested) ?? pages[0];
+  const icons = { appearance: ICONS.spark, language: ICONS.exchange, privacy: ICONS.shield, account: ICONS.contact };
   return `<div class="settings-page">${pageHead(esc(ui('設定')))}
     <nav class="settings-nav" aria-label="${esc(ui('設定'))}">${pages.map(([id, label]) =>
-      `<a href="#/settings/${id}" ${id === selected[0] ? 'aria-current="page"' : ''}>${esc(ui(label))}</a>`).join('')}</nav>
+      `<a href="#/settings/${id}" ${id === selected[0] ? 'aria-current="page"' : ''}>${icons[id]}<span>${esc(ui(label))}</span></a>`).join('')}</nav>
     ${selected[2]()}
   </div>`;
 }
@@ -1721,6 +2109,7 @@ function viewAdmin(me, tab = 'reports') {
 let lastPhase = null;
 let rememberedUid = null;
 function router() {
+  document.querySelector('.proposal-wheel-dialog')?.remove();
   closeModal(false);
   userEditing = false;
   needsRender = false;
@@ -1734,7 +2123,7 @@ function router() {
   }
   if (phase === 'loading') { appEl.innerHTML = viewLoading(); return; }
   if (phase === 'error') {
-    appEl.innerHTML = `<div class="loading-screen"><p>無法載入資料：${esc(Store.error)}</p>
+    appEl.innerHTML = `<div class="loading-screen" role="alert"><p>無法載入資料：${esc(Store.error)}</p>
       <p class="muted small">如果是剛建立的系統，請確認 Firebase 的 Firestore 安全規則已發布最新版本。</p>
       <p><button class="btn primary sm" data-action="reload" data-ui-text="重新整理">重新整理</button> <button class="btn ghost sm" data-action="logout" data-ui-text="登出">登出</button></p></div>`;
     return;
@@ -1948,15 +2337,19 @@ const forms = {
   propose(f, fd) {
     const me = currentUser();
     const o = byId(f.dataset.partner);
-    const [slot, date] = String(fd.get('when') || '').split('|');
-    if (!o || !isPartner(me, o)) return showFormError(f, '只能與已配對的語伴安排交流。');
-    if (!slot || !date) return showFormError(f, '請選擇交流時間。');
+    if (f.querySelector('button[type="submit"]').disabled) return;
+    if (!me || !o || !isPartner(me, o)) return showFormError(f, '只能與已配對的語伴安排交流。');
+    const proposal = validateProposalTime(f, me, o);
+    if (!proposal) {
+      f.querySelector('[name="startTime"]').focus();
+      return;
+    }
     const mode = String(fd.get('mode'));
     const rawLink = String(fd.get('link') || '').trim();
     const link = isOnlineMode(mode) ? safeUrl(rawLink) : '';
     if (isOnlineMode(mode) && rawLink && !link) return showFormError(f, '會議連結格式不正確，請貼上完整網址（https:// 開頭）。');
     const place = isOnlineMode(mode) ? '' : String(fd.get('place') || '').trim();
-    run(() => Store.proposeMeeting(o.id, { slot, date, mode, link, place, note: String(fd.get('note') || '').trim() }),
+    run(() => Store.proposeMeeting(o.id, { ...proposal, mode, link, place, note: String(fd.get('note') || '').trim() }),
       `已向 ${o.name} 提出交流時間，等待對方確認`, f);
   },
 
@@ -1968,9 +2361,7 @@ const forms = {
       return showFormError(f, '這項邀約已變更或已過期。請關閉視窗並查看最新安排。');
     }
     const accepting = f.dataset.response === 'confirmed';
-    const hours = normalizeSlots([m.slot]);
-    const clash = accepting && myMeetings(me).some(x => x.status === 'confirmed' && x.date === m.date
-      && normalizeSlots([x.slot]).some(slot => hours.includes(slot)));
+    const clash = accepting && myMeetings(me).some(x => x.status === 'confirmed' && x.date === m.date && timesOverlap(x, m));
     if (clash) return showFormError(f, '你在這個時段已有其他確認的交流。');
     const message = accepting ? '交流時間已確認，系統已記錄這次安排' : '已婉拒這個時間，對方可以再提出其他時段';
     const saved = await run(() => Store.setMeetingStatus(m.id, f.dataset.response), message, f);
@@ -2013,7 +2404,7 @@ function openMeetingResponse(trigger, response) {
   openModal(ui(title), `<form data-form="meeting-response" data-id="${esc(m.id)}" data-version="${esc(m.updatedAt ?? '')}" data-response="${response}">
     <div class="meeting-review">
       <strong>${esc(otherOf(m, me).name)}</strong>
-      <span>${esc(fmtDateLabel(m.date))} · ${esc(slotTime(m.slot))}</span>
+      <span>${esc(fmtDateLabel(m.date))} · ${esc(meetingTime(m))}</span>
       <span>${esc(ui(m.mode))} · ${esc(location)}</span>
       ${m.note ? `<small>${esc(m.note)}</small>` : ''}
     </div>
@@ -2032,7 +2423,7 @@ function openMeetingResponse(trigger, response) {
 function openMeetingEdit(m) {
   const o = otherOf(m, currentUser());
   openModal('修改交流方式與地點', `
-    <p class="muted">${fmtDateLabel(m.date)} ${slotTime(m.slot)}・與 ${esc(o.name)}</p>
+    <p class="muted">${fmtDateLabel(m.date)} ${meetingTime(m)}・與 ${esc(o.name)}</p>
     <form data-form="meeting-edit" data-id="${m.id}" novalidate>
       <label class="field"><span>交流方式</span><select name="mode">${C.MODES.map(x => `<option ${x === m.mode ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
       ${meetingPlaceFields(m.mode, m)}
@@ -2109,9 +2500,38 @@ const actions = {
   },
 
 
+  'pin-schedule-partner'(el) {
+    const row = el.closest('[data-partner-row]');
+    const me = currentUser();
+    if (!row || !me) return;
+    const pin = row.dataset.pinned !== 'true';
+    row.dataset.pinned = String(pin);
+    el.setAttribute('aria-pressed', String(pin));
+    const list = row.parentElement;
+    const firstUnpinned = [...list.children].find(item => item !== row && item.dataset.pinned !== 'true') ?? null;
+    moveSchedulePartner(row, firstUnpinned, me);
+    el.focus({ preventScroll: true });
+  },
   'theme-category'(el) {
     themeCategory = el.dataset.value;
-    refreshThemeCards('[aria-pressed="true"]');
+    themeSearch = '';
+    themeFavoritesOnly = false;
+    refreshThemeCards('[data-action="theme-category"][aria-pressed="true"]');
+  },
+  'toggle-theme-favorites'() {
+    themeFavoritesOnly = !themeFavoritesOnly;
+    refreshThemeCards('[data-action="toggle-theme-favorites"]');
+  },
+  'favorite-theme'(el) {
+    const favorites = favoriteThemes();
+    const id = el.dataset.value;
+    if (favorites.has(id)) favorites.delete(id);
+    else favorites.add(id);
+    if (!storeAppearance(THEME_FAVORITES_KEY, JSON.stringify([...favorites]))) return;
+    const results = document.getElementById('theme-results');
+    results.innerHTML = themeResults(activeThemeGroup()[1]);
+    (results.querySelector('[data-action="favorite-theme"][data-value="' + id + '"]')
+      ?? document.querySelector('[data-action="toggle-theme-favorites"]'))?.focus({ preventScroll: true });
   },
   'save-appearance-default'() {
     const { theme, uiSize: size } = document.documentElement.dataset;
@@ -2136,10 +2556,20 @@ const actions = {
     const other = form && byId(form.dataset.id);
     if (!me || !other) return;
     const message = Store.chatMessages(Store.pairId(me.id, other.id))?.find(item => item.id === el.dataset.id);
-    if (!message) return;
+    if (!message || message.recalled) return;
     chatReplyDraft = { otherId: other.id, message, author: replyAuthor(message, me, other) };
     chatReplyPreview(form);
     form.querySelector('textarea').focus();
+  },
+  'recall-chat'(el) {
+    const me = currentUser();
+    const otherId = document.querySelector('.chat-form')?.dataset.id;
+    if (!me || !otherId) return;
+    const message = Store.chatMessages(Store.pairId(me.id, otherId))?.find(item => item.id === el.dataset.id);
+    if (!message || message.senderId !== me.id || message.recalled) return;
+    confirmDialog(ui('收回訊息'), esc(ui('收回後，雙方都會看到「訊息已收回」。')),
+      () => run(() => Store.recallMessage(otherId, message.id), '訊息已收回'), ui('收回訊息'), true);
+    document.querySelector('.modal-actions [data-action="close-modal"]')?.focus();
   },
   'cancel-chat-reply'(el) {
     chatReplyDraft = null;
@@ -2154,6 +2584,13 @@ const actions = {
   },
 
   /* ----- 搜尋 ----- */
+  'proposal-wheel'(el) { openProposalWheel(el); },
+  'home-peer'() {
+    searchState.mode = 'peer';
+    searchState.native = '';
+    resetSearchPages();
+    location.hash = '#/search';
+  },
   'reset-search'(el) {
     Object.assign(searchState, DEFAULT_SEARCH);
     resetSearchPages();
@@ -2189,14 +2626,14 @@ const actions = {
     const me = currentUser();
     const o = byId(el.dataset.id);
     const m = computeMatch(me, o, 'exchange');
-    const suggestion = `你好，我是${me.name}！我的母語是${me.native.join('、')}，正在學${me.learning.map(x => x.lang).join('、')}。`
-      + (m.common.length ? `我們在${slotRanges(m.common)[0]}好像都有空，` : '')
-      + '想問問你有沒有興趣成為語言學伴？';
-    openModal(`邀請 ${o.name} 成為語伴`, `<form data-form="invite" data-to="${o.id}" novalidate>
-      <div class="invite-target">${avatar(o, 'sm')}<div><strong>${esc(o.name)}</strong><small class="muted">母語 ${esc(o.native.join('、'))}・契合度 ${m.score}%</small></div></div>
-      <label class="field"><span>邀請訊息</span><textarea name="message" rows="5" maxlength="300">${esc(suggestion)}</textarea></label>
-      <p class="hint">對方接受邀請前，你的聯絡方式不會被看到。</p>
-      <div class="modal-actions"><button type="button" class="btn ghost" data-action="close-modal" data-ui-text="取消">取消</button><button class="btn primary" type="submit">送出邀請</button></div>
+    const suggestion = ui('嗨，我是 {name}！我的母語是 {native}，正在學 {learning}。想問問你有沒有興趣成為語言學伴？', {
+      name: me.name, native: localizedLanguages(me.native), learning: localizedLanguages(me.learning.map(item => item.lang)),
+    });
+    openModal(ui('邀請 {name} 成為語伴', { name: o.name }), `<form data-form="invite" data-to="${o.id}" novalidate>
+      <div class="invite-target">${avatar(o, 'sm')}<div><strong>${esc(o.name)}</strong><small class="muted">${searchLabel('母語：{languages}', { languages: localizedLanguages(o.native) })} · ${searchLabel('條件適配度')} ${esc(uiPercent(m.score))}</small></div></div>
+      <label class="field"><span data-ui-text="邀請訊息">邀請訊息</span><textarea name="message" rows="5" maxlength="300">${esc(suggestion)}</textarea></label>
+      <p class="hint" data-ui-text="雙方配對成功後才會顯示聯絡方式。">雙方配對成功後才會顯示聯絡方式。</p>
+      <div class="modal-actions"><button type="button" class="btn ghost" data-action="close-modal" data-ui-text="取消">取消</button><button class="btn primary" type="submit" data-ui-text="送出邀請">送出邀請</button></div>
     </form>`);
   },
   'inv-accept'(el) {
@@ -2204,21 +2641,21 @@ const actions = {
     const inv = db().invitations.find(i => i.id === el.dataset.id);
     if (!inv || inv.status !== 'pending' || inv.toId !== me.id) return;
     el.disabled = true;
-    run(() => Store.acceptInvite(inv.id), `配對成功！你和 ${byId(inv.fromId).name} 成為語伴了，可以開始安排交流時間。`);
+    run(() => Store.acceptInvite(inv.id), '配對成功');
   },
   'inv-reject'(el) {
     const inv = db().invitations.find(i => i.id === el.dataset.id);
-    openModal('婉拒邀請', `<form data-form="reject" data-id="${inv.id}">
-      <p>確定要婉拒 <b>${esc(byId(inv.fromId).name)}</b> 的邀請嗎？</p>
-      <label class="field"><span>給對方的回覆（選填）</span><textarea name="reply" rows="3" maxlength="150" placeholder="例如：謝謝邀請，但我們的時間不太能配合"></textarea></label>
-      <div class="modal-actions"><button type="button" class="btn ghost" data-action="close-modal" data-ui-text="取消">取消</button><button class="btn danger" type="submit">婉拒</button></div></form>`);
+    openModal(ui('婉拒邀請'), `<form data-form="reject" data-id="${inv.id}">
+      <p><b>${esc(byId(inv.fromId)?.name)}</b></p>
+      <label class="field"><span data-ui-text="回覆（選填）">回覆（選填）</span><textarea name="reply" rows="3" maxlength="150"></textarea></label>
+      <div class="modal-actions"><button type="button" class="btn ghost" data-action="close-modal" data-ui-text="取消">取消</button><button class="btn danger" type="submit" data-ui-text="婉拒">婉拒</button></div></form>`);
   },
   'inv-cancel'(el) {
-    confirmDialog('取消邀請', '確定要取消這份尚未被回覆的邀請嗎？', () => {
+    confirmDialog(ui('取消邀請'), searchLabel('確定要取消這份尚未被回覆的邀請嗎？'), () => {
       const inv = db().invitations.find(i => i.id === el.dataset.id);
       if (!inv || inv.status !== 'pending') return;
       run(() => Store.cancelInvite(inv.id), '已取消邀請');
-    }, '取消邀請', true);
+    }, ui('取消邀請'), true);
   },
 
   /* ----- 交流安排 ----- */
@@ -2366,7 +2803,38 @@ document.addEventListener('change', e => {
   storeAppearance(THEME_KEY, selected);
   refreshThemeCards('[value="' + selected + '"]');
 });
+function onProposalTimeChange(e) {
+  const field = e.target;
+  if (!['date', 'startTime', 'endTime'].includes(field.name)) return;
+  const form = field.closest?.('form[data-form="propose"]');
+  if (!form) return;
+  const dateChanged = field.name === 'date';
+  if (dateChanged && e.type !== 'change') return;
+  if (!dateChanged && e.type === 'change') return;
+  const me = currentUser();
+  const partner = byId(form.dataset.partner);
+  if (!me || !partner) return;
+  if (!dateChanged && e.type === 'focusout') {
+    const minute = parseClockInput(field.value);
+    if (Number.isFinite(minute)) field.value = clockValue(minute);
+  } else if (!dateChanged && field.value.replace(':', '').length < 4) {
+    proposalTimeFeedback(form);
+    return;
+  }
+  validateProposalTime(form, me, partner);
+}
+document.addEventListener('input', onProposalTimeChange);
+document.addEventListener('change', onProposalTimeChange);
+document.addEventListener('focusout', onProposalTimeChange);
 document.addEventListener('input', e => {
+  if (e.target.id === 'theme-search') {
+    themeSearch = e.target.value;
+    document.getElementById('theme-results').innerHTML = themeResults(activeThemeGroup()[1]);
+    for (const group of document.querySelectorAll('[data-action="theme-category"]')) {
+      group.setAttribute('aria-pressed', !themeSearch.trim() && !themeFavoritesOnly && group.dataset.value === activeThemeGroup()[0]);
+    }
+    return;
+  }
   if (e.target.id !== 'settings-text-size') return;
   const [id, , percentage] = UI_SIZES[e.target.valueAsNumber];
   applyUiSize(id);
@@ -2379,6 +2847,13 @@ document.addEventListener('change', e => {
 });
 document.addEventListener('toggle', e => {
   if (!e.target.isConnected) return;
+  if (e.target.matches?.('.schedule-compare[open]')) {
+    const me = currentUser();
+    const partnerId = e.target.closest('.schedule-partner').dataset.partner;
+    const partner = me && partnersOf(me).find(o => o.id === partnerId);
+    const body = e.target.querySelector('.schedule-compare-body');
+    if (partner && !body.hasChildNodes()) body.innerHTML = availCompare(me.availability, partner.availability);
+  }
   if (e.target.id === 'reading-size') sizePanelOpen = e.target.open;
   if (e.target.id === 'reading-fonts') {
     fontPanelOpen = e.target.open;
@@ -2411,9 +2886,11 @@ window.addEventListener('hashchange', e => {
   }
   const returning = next === '#/search' && previous.startsWith('#/user/') && previous.slice('#/user/'.length) === searchView.detailId;
   router();
-  if (next === '#/schedule/confirm') {
-    document.getElementById('meeting-inbox-title')?.focus();
-    return;
+  if (next.startsWith('#/schedule/')) {
+    const target = next.slice('#/schedule/'.length);
+    const heading = target === 'confirm' ? 'meeting-inbox-title' : 'meeting-' + target;
+    const element = document.getElementById(heading) ?? document.getElementById('meeting-upcoming-title');
+    if (element) { element.focus(); return; }
   }
   if (!returning) {
     window.scrollTo(0, 0);
@@ -2539,6 +3016,7 @@ document.addEventListener('click', e => {
 }, true);
 
 function tryRender() {
+  if (document.querySelector('.proposal-wheel-dialog[open]')) { needsRender = true; return; }
   if (Store.phase !== lastPhase) { refresh(); return; } // 登入狀態改變：立即切換畫面
   if (!document.querySelector('.modal-backdrop') && document.getElementById('chat-list') && refreshChatPartial()) { needsRender = false; return; }
   const ae = document.activeElement;

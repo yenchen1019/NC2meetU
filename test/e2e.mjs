@@ -240,6 +240,25 @@ await step('金敏俊接受邀請，A 的畫面即時更新為語伴', async () 
   await A.waitForSelector('text=我的語伴', { timeout: 5000 });
   await A.waitForSelector('text=minjun_k', { timeout: 5000 });
 });
+await step('主題圖庫的 120 組主題通過色彩與預覽驗證', async () => {
+  await A.addScriptTag({ path: join(ROOT, 'test', 'theme-audit.js') });
+  const audit = await A.evaluate(() => auditThemeTokens());
+  assert(audit.themes === 120 && audit.groups.every(count => count === 30), '主題分類數量錯誤');
+  assert(audit.issues.length === 0, audit.issues.join('\n'));
+});
+await step('日文邀請頁會翻譯介面並保留邀請原文', async () => {
+  await B.goto(`${BASE}#/invitations`);
+  const original = await B.locator('.inv-msg').first().textContent();
+  await B.goto(`${BASE}#/settings/language`);
+  await B.locator('[name=ui-locale]').selectOption('ja');
+  await B.goto(`${BASE}#/invitations`);
+  await B.getByText('受け取った招待', { exact: true }).waitFor();
+  await B.getByText('マッチ成立', { exact: true }).first().waitFor();
+  await B.getByText('交流を予定する', { exact: true }).first().waitFor();
+  assert(await B.locator('.inv-msg').first().textContent() === original, '邀請原文應保留');
+  await B.goto(`${BASE}#/settings/language`);
+  await B.locator('[name=ui-locale]').selectOption('zh-Hant-TW');
+});
 await step('配對後雙方都能看到彼此聯絡方式', async () => {
   await B.goto(`${BASE}#/user/${await A.evaluate(() => Store.authUser.uid)}`);
   await B.waitForSelector('text=swim_nccu', { timeout: 5000 });
@@ -269,6 +288,24 @@ await step('語伴聊天：A 傳訊息，B 即時看到未讀並回覆；A 打�
   await A.screenshot({ path: join(SHOTS, '08-chat.png') });
   await A.fill('form[data-form=chat] textarea', '');
 });
+await step('收回自己的訊息後，雙方與既有的回覆引用都只顯示已收回', async () => {
+  const original = '這則測試訊息會收回';
+  await A.fill('form[data-form=chat] textarea', original);
+  await A.press('form[data-form=chat] textarea', 'Enter');
+  const received = B.locator('.msg.theirs').filter({ hasText: original });
+  await received.waitFor();
+  assert(await received.locator('[data-action=recall-chat]').count() === 0, '不能收回對方的訊息');
+  await received.locator('[data-action=reply-chat]').click();
+  await B.fill('form[data-form=chat] textarea', '原訊息收回後保留這則回覆');
+  await B.press('form[data-form=chat] textarea', 'Enter');
+  await B.waitForSelector('.chat-quote');
+  await A.locator('.msg.mine').filter({ hasText: original }).locator('[data-action=recall-chat]').click();
+  await A.click('.modal [data-action=confirm-ok]');
+  await A.waitForSelector('.msg.mine .chat-recalled');
+  await B.waitForSelector('.msg.theirs .chat-recalled');
+  await B.waitForSelector('.chat-quote:has-text("訊息已收回")');
+  assert(await B.locator('#chat-messages').getByText(original, { exact: true }).count() === 0, '聊天中殘留原文');
+});
 await step('不能和非語伴聊天；HTML 不會被執行', async () => {
   await A.goto(`${BASE}#/chat/u_kevin`);
   await A.waitForSelector('text=只能和配對成功的語伴聊天');
@@ -284,7 +321,20 @@ await step('語伴看得到對方的頭貼', async () => {
 });
 await step('A 提出共同時段，B 即時收到並確認', async () => {
   await A.goto(`${BASE}#/schedule`);
+  const schedule = A.locator('.schedule-partner').first();
+  assert(!(await schedule.locator('form[data-form=propose]').isVisible()), '語伴安排預設收合');
+  await schedule.locator(':scope > summary').click();
+  assert(await schedule.locator('.avail').count() === 0, '時段表應按需載入');
+  await schedule.locator('.schedule-compare summary').click();
+  await schedule.locator('.avail').waitFor();
+  await schedule.locator('.schedule-compare summary').click();
+  await schedule.locator('.proposal-extras summary').click();
   await A.waitForSelector('form[data-form=propose]');
+  const start = await A.inputValue('form[data-form=propose] [name=startTime]');
+  const [hour, minute] = start.split(':').map(Number);
+  const end = hour * 60 + minute + 30;
+  await A.fill('form[data-form=propose] [name=endTime]', `${String(Math.floor(end / 60)).padStart(2, '0')}:${String(end % 60).padStart(2, '0')}`);
+  assert(!(await A.isVisible('.proposal-time-error')), '半小時的共同空檔應可送出');
   assert(await A.isVisible('form[data-form=propose] [name=place]'), '面對面應顯示見面地點欄位');
   assert(!(await A.isVisible('form[data-form=propose] [name=link]')), '面對面不應顯示會議連結');
   await A.fill('form[data-form=propose] [name=place]', '道藩樓 1F');
@@ -292,7 +342,7 @@ await step('A 提出共同時段，B 即時收到並確認', async () => {
   await A.click('form[data-form=propose] button[type=submit]');
   await expectToast(A, '等待對方確認');
   await B.goto(`${BASE}#/home`);
-  await B.click('.home-stats a[href="#/schedule/confirm"]');
+  await B.click('.home-task-list a[href="#/schedule/confirm"]');
   await B.waitForSelector('[data-action=mt-confirm]', { timeout: 5000 });
   await B.click('[data-action=mt-confirm]');
   const review = B.locator('form[data-form=meeting-response]');
@@ -303,7 +353,7 @@ await step('A 提出共同時段，B 即時收到並確認', async () => {
   await expectToast(B, '已確認');
   await A.waitForSelector('text=道藩樓 1F', { timeout: 5000 });
   await A.goto(`${BASE}#/home`);
-  await A.waitForSelector('.card:has-text("即將進行的交流") >> text=金敏俊', { timeout: 5000 });
+  await A.waitForSelector('.home-exchanges >> text=金敏俊', { timeout: 5000 });
   await A.screenshot({ path: join(SHOTS, '03-home.png') });
 });
 await step('交流確認後可修改見面地點，對方即時看到', async () => {
@@ -317,7 +367,9 @@ await step('交流確認後可修改見面地點，對方即時看到', async ()
 });
 await step('雙方都只偏好面對面時，仍可選線上視訊並看到建立 Meet 按鈕；已確認的交流可改成線上', async () => {
   await A.goto(`${BASE}#/schedule`);
+  await A.locator('.schedule-partner > summary').first().click();
   const f = A.locator('form[data-form=propose]').first();
+  await f.locator('.proposal-extras summary').click();
   const opts = await f.locator('[name=mode] option').allTextContents();
   assert(opts.length === 3 && opts[0].includes('雙方都偏好') && opts.some(o => o.startsWith('線上視訊')), `選項：${opts}`);
   await f.locator('[name=mode]').selectOption('線上視訊');
@@ -336,7 +388,10 @@ await step('線上視訊：可貼 Meet 連結（拒絕不合法網址），確�
   await login(M, '111356001@nccu.edu.tw', 'demo123');
   await M.waitForSelector('.sidebar');
   await M.goto(`${BASE}#/schedule`);
-  const f = M.locator('details.partner:has-text("佐藤 由紀") form[data-form=propose]');
+  const schedule = M.locator('.schedule-partner:has-text("佐藤 由紀")');
+  await schedule.locator(':scope > summary').click();
+  const f = schedule.locator('form[data-form=propose]');
+  await f.locator('.proposal-extras summary').click();
   await f.locator('[name=mode]').selectOption('線上視訊');
   assert(await f.locator('[name=link]').isVisible(), '線上應顯示會議連結欄位');
   assert(await f.locator('a[href="https://meet.google.com/new"]').count() === 1, '缺少建立 Google Meet 按鈕');
