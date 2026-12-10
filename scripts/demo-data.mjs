@@ -158,6 +158,7 @@ export function buildDemo() {
       modes: p.modes || [],
       availability: hours(p.availability || []),
       privacy,
+      tourDone: true, // 示範帳號已看過導覽（新註冊的使用者第一次登入會看到）
       createdAt: now - (30 - i) * 24 * H,
     };
     docs[`users/${p.uid}/private/info`] = { email: p.email, notices: [] };

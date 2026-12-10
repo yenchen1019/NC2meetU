@@ -76,6 +76,27 @@ async function expectToast(page, text) {
     .catch(async () => { throw new Error(`沒有出現「${text}」，最後的訊息：${await toastText(page).catch(() => '無')}`); });
 }
 
+/** 快速完成首次登入設定精靈，並略過導覽 */
+async function completeOnboarding(page, { native = '中文', learn = '日文', goal = '日常會話', mode = '線上視訊', slot = '1-h19' } = {}) {
+  const pick = (name, value) => page.click(`form[data-form=onboarding] label:has(> input[name=${name}][value="${value}"])`);
+  const next = () => page.click('form[data-form=onboarding] button[type=submit]');
+  await page.waitForSelector('form[data-form=onboarding][data-step="1"]', { timeout: 5000 });
+  await next();
+  await page.waitForSelector('form[data-form=onboarding][data-step="2"]');
+  await pick('native', native);
+  await page.selectOption('select[name=learn-lang]', learn);
+  await next();
+  await page.waitForSelector('form[data-form=onboarding][data-step="3"]');
+  await pick('goals', goal); await pick('modes', mode);
+  await next();
+  await page.waitForSelector('form[data-form=onboarding][data-step="4"]');
+  await pick('availability', slot);
+  await next();
+  await page.waitForSelector('.tour-layer', { timeout: 5000 });
+  await page.click('[data-action=tour-skip]');
+  await page.waitForSelector('.tour-layer', { state: 'detached' });
+}
+
 /* ---------- 準備：寫入示範資料 ---------- */
 const demo = buildDemo();
 const setup = await context.newPage();
@@ -117,41 +138,88 @@ await step('未點驗證連結前無法進入系統', async () => {
   await A.reload();
   await A.waitForSelector('text=請驗證你的政大信箱');
 });
-await step('完成驗證後進入系統並建立個人檔案', async () => {
+await step('完成驗證後強制進入設定精靈，資料填完前不能使用其他頁面', async () => {
   await A.evaluate(email => {
     const a = JSON.parse(localStorage.getItem('fake-auth')); a[email].emailVerified = true;
     localStorage.setItem('fake-auth', JSON.stringify(a));
   }, NEW_EMAIL);
   await A.click('[data-action=check-verified]');
-  await A.waitForSelector('.sidebar', { timeout: 5000 });
+  await A.waitForSelector('form[data-form=onboarding][data-step="1"]', { timeout: 5000 });
   const exists = await A.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('fake-db'))).some(k => k.endsWith('/private/info') && JSON.parse(localStorage.getItem('fake-db'))[k].email === '114306019@nccu.edu.tw'));
   assert(exists, '沒有建立使用者文件');
-  assert((await A.locator('.sidebar-user strong').textContent()).includes('申同學'), '顯示名稱錯誤');
+  assert((await A.inputValue('form[data-form=onboarding] [name=name]')) === '申同學', '顯示名稱沒有預先帶入');
+  await A.goto(`${BASE}#/search`);
+  await A.waitForSelector('form[data-form=onboarding]');
+  assert(A.url().includes('#/onboarding'), '未完成設定卻能進入搜尋頁');
 });
-await step('填寫語言檔案（母語中文、學韓文）', async () => {
-  await A.goto(`${BASE}#/profile`);
-  await A.fill('[name=department]', '資訊管理學系 大二');
-  await A.fill('[name=bio]', '韓文輔系，想練習韓文會話！');
-  await A.fill('[name=contact]', 'LINE ID：swim_nccu');
+await step('設定精靈四步驟（必填檢查、上一步保留資料），完成後進入系統', async () => {
   const pick = async (name, value) => {
-    await A.click(`form[data-form=profile] label:has(> input[name=${name}][value="${value}"])`);
-    assert(await A.isChecked(`form[data-form=profile] input[name=${name}][value="${value}"]`), `${name}=${value} 未勾選`);
+    await A.click(`form[data-form=onboarding] label:has(> input[name=${name}][value="${value}"])`);
+    assert(await A.isChecked(`form[data-form=onboarding] input[name=${name}][value="${value}"]`), `${name}=${value} 未勾選`);
   };
+  const next = () => A.click('form[data-form=onboarding] button[type=submit]');
+  await A.fill('[name=department]', '資訊管理學系 大二');
+  await next();
+  await A.waitForSelector('form[data-form=onboarding][data-step="2"]');
+  await next();
+  assert((await A.textContent('.form-error')).includes('母語'), '沒有檢查母語');
   await pick('native', '中文');
   await A.selectOption('select[name=learn-lang]', '韓文');
   await A.selectOption('select[name=learn-level]', '2');
+  await next();
+  await A.waitForSelector('form[data-form=onboarding][data-step="3"]');
+  await A.click('[data-action=ob-back]');
+  await A.waitForSelector('form[data-form=onboarding][data-step="2"]');
+  assert(await A.isChecked('form[data-form=onboarding] input[name=native][value="中文"]'), '上一步後資料不見了');
+  await next();
+  await A.waitForSelector('form[data-form=onboarding][data-step="3"]');
+  await next();
+  assert((await A.textContent('.form-error')).includes('學習目標'), '沒有檢查學習目標');
   await pick('goals', '日常會話');
   await pick('modes', '校內面對面');
+  await A.fill('[name=bio]', '韓文輔系，想練習韓文會話！');
+  await A.fill('[name=contact]', 'LINE ID：swim_nccu');
+  await next();
+  await A.waitForSelector('form[data-form=onboarding][data-step="4"]');
+  await A.screenshot({ path: join(SHOTS, '01-onboarding.png') });
+  await next();
+  assert((await A.textContent('.form-error')).includes('時段'), '沒有檢查可交流時段');
   for (const k of ['2-h13', '2-h14', '5-h9', '0-h19']) await pick('availability', k);
-  await A.click('form[data-form=profile] button[type=submit]');
-  await expectToast(A, '已儲存');
-  await A.screenshot({ path: join(SHOTS, '01-profile.png'), fullPage: false });
+  await next();
+  await expectToast(A, '設定完成');
+  await A.waitForSelector('.sidebar');
+});
+await step('設定完成後自動開始導覽，聚光框依序指向各功能；看完不再自動跳出', async () => {
+  await A.waitForSelector('.tour-layer.centered .tour-tip', { timeout: 5000 });
+  await A.click('[data-action=tour-next]');
+  await A.waitForFunction(() => document.querySelector('.tour-tip h3')?.textContent === '搜尋學伴');
+  const spot = await A.locator('.tour-spot').boundingBox();
+  const link = await A.locator('#side-nav a[href="#/search"]').boundingBox();
+  assert(spot && link && Math.abs(spot.y - link.y) < 12, '聚光框沒有對準「搜尋學伴」');
+  await A.screenshot({ path: join(SHOTS, '01-tour.png') });
+  for (let i = 0; i < 6; i++) await A.click('[data-action=tour-next]');
+  await A.waitForFunction(() => document.querySelector('.tour-tip h3')?.textContent === '準備好了！');
+  await A.click('[data-action=tour-next]');
+  await A.waitForSelector('.tour-layer', { state: 'detached' });
+  await A.waitForFunction(() => Store.db.users.find(u => u.id === Store.authUser.uid)?.tourDone === true, null, { timeout: 5000 })
+    .catch(() => { throw new Error('沒有記錄已看過導覽'); });
+  await A.reload();
+  await A.waitForSelector('.sidebar');
+  await A.waitForTimeout(800);
+  assert(!(await A.locator('.tour-layer').count()), '看過導覽後重新整理又跳出');
+  await A.click('[data-action=start-tour]');
+  await A.waitForSelector('.tour-layer');
+  await A.click('[data-action=tour-skip]');
+  await A.waitForSelector('.tour-layer', { state: 'detached' });
+  await A.goto(`${BASE}#/profile`);
+  await A.waitForSelector('form[data-form=profile]');
 });
 
 await step('時段表為一小時一格（08:00–22:00），舊資料自動換算', async () => {
   const rows = await A.locator('form[data-form=profile] table.avail tbody tr').count();
   assert(rows === 14, `時段列數 ${rows}`);
   // 拖曳選取：週四 17:00 拖到 19:00（三格），再拖回取消
+  await A.locator('label.cell-edit:has(> input[value="3-h18"])').scrollIntoViewIfNeeded();
   const box = async k => (await A.locator(`label.cell-edit:has(> input[value="${k}"])`).boundingBox());
   const a = await box('3-h17'); const b = await box('3-h19');
   await A.mouse.move(a.x + a.width / 2, a.y + a.height / 2); await A.mouse.down();
@@ -521,6 +589,7 @@ await step('非政大 Google 帳號會被拒絕', async () => {
 await step('政大 Google 帳號免驗證信直接進入系統，且只限政大網域', async () => {
   await G.evaluate(() => { window.__fakeGoogle = { email: '114306064@g.nccu.edu.tw', name: '陳同學' }; });
   await G.click('[data-action=google-login]');
+  await completeOnboarding(G);
   await G.waitForSelector('.sidebar', { timeout: 5000 });
   assert((await G.evaluate(() => window.__lastGoogleParams.hd)) === 'g.nccu.edu.tw', '沒有限制網域');
   await G.goto(`${BASE}#/settings/account`);

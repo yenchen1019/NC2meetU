@@ -494,6 +494,7 @@ function shell(me, active, content) {
       <nav id="side-nav" aria-label="${esc(ui('主要導覽'))}" data-active="${active}">${navHtml(me, active)}</nav>
       <div class="sidebar-user">
         ${avatar(me, 'sm')}<div><strong>${esc(me.name)}</strong><small>${esc(me.email)}</small></div>
+        ${me.role !== 'admin' ? `<button class="icon-btn tour-help" data-action="start-tour" title="${esc(ui('觀看導覽'))}" aria-label="${esc(ui('觀看導覽'))}">?</button>` : ''}
         <button class="icon-btn" data-action="logout" title="${esc(ui('登出'))}" aria-label="${esc(ui('登出'))}">${ICONS.logout}</button>
       </div>
     </aside>
@@ -2156,6 +2157,14 @@ function router() {
     const active = param === 'accounts' ? 'admin/accounts' : 'admin';
     appEl.innerHTML = shell(me, active, viewAdmin(me, param));
   } else {
+    // 首次登入：媒合必要的資料填完之前，只能使用設定精靈
+    if (needsOnboarding(me)) {
+      if (name !== 'onboarding') { location.replace('#/onboarding'); return; }
+      Store.closeChat();
+      appEl.innerHTML = viewOnboarding(me, param);
+      return;
+    }
+    if (name === 'onboarding') { location.replace('#/home'); return; }
     const views = {
       home: () => viewHome(me),
       search: () => viewSearch(me),
@@ -2175,6 +2184,7 @@ function router() {
     appEl.innerHTML = shell(me, active, views[name]());
     if (name === 'chat') afterChatRender(me, param);
     if (name === 'settings') loadFontPicker(document.getElementById('reading-fonts'));
+    maybeStartTour(me);
   }
 }
 

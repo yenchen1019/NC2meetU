@@ -2904,3 +2904,36 @@ select:not([multiple]):not([size]), .field select:not([multiple]):not([size]) {
 .proposal-wheel [aria-selected="true"] { background: var(--selected-bg); color: var(--text); font-weight: 700; }
 .schedule-profile-link { display: inline-flex; align-items: center; gap: .5rem; }
 .profile-avatar-link { flex: 0 0 auto; display: inline-flex; }
+/* ---------- 首次登入設定精靈 ---------- */
+.ob-page { max-width: 720px; margin: 0 auto; padding: 28px 16px 60px; }
+.ob-top { display: flex; align-items: center; gap: 10px; margin-bottom: 22px; }
+.ob-top .link-btn { margin-left: auto; }
+.ob-steps { list-style: none; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; padding: 0; margin: 0 0 18px; }
+.ob-steps li { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: .85rem; color: var(--muted); text-align: center; position: relative; }
+.ob-steps li::before { content: ''; position: absolute; top: 15px; left: -50%; width: 100%; height: 2px; background: var(--line, #dee2e6); z-index: 0; }
+.ob-steps li:first-child::before { display: none; }
+.ob-steps li.done::before, .ob-steps li.current::before { background: var(--primary); }
+.ob-dot { position: relative; z-index: 1; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; background: var(--card, #fff); border: 2px solid var(--line, #dee2e6); }
+.ob-dot svg { width: 16px; height: 16px; }
+.ob-steps li.current { color: var(--primary-dark); font-weight: 700; }
+.ob-steps li.current .ob-dot { border-color: var(--primary); color: var(--primary); }
+.ob-steps li.done .ob-dot { background: var(--primary); border-color: var(--primary); color: #fff; }
+.ob-card { padding: 28px; display: flex; flex-direction: column; gap: 14px; }
+.ob-card h1 { font-size: 1.5rem; margin: 0; }
+.ob-photo { display: flex; align-items: center; gap: 16px; }
+.ob-actions { display: flex; justify-content: space-between; margin-top: 8px; }
+.ob-actions .btn svg { width: 16px; height: 16px; }
+
+/* ---------- 導覽 ---------- */
+.tour-layer { position: fixed; inset: 0; z-index: 1000; }
+.tour-spot { position: fixed; border-radius: 12px; box-shadow: 0 0 0 9999px rgba(15, 23, 42, .58); transition: all .25s ease; pointer-events: none; outline: 3px solid var(--primary); }
+.tour-layer.centered { background: rgba(15, 23, 42, .58); }
+.tour-layer.centered .tour-spot { display: none; }
+.tour-tip { position: fixed; width: min(340px, calc(100vw - 24px)); background: var(--card, #fff); color: var(--text, #1f2937); border-radius: 16px; padding: 18px 18px 14px; box-shadow: 0 18px 40px rgba(0, 0, 0, .25); transition: top .25s ease, left .25s ease; }
+.tour-layer.centered .tour-tip { left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(420px, calc(100vw - 32px)); text-align: center; }
+.tour-tip h3 { margin: 2px 0 6px; font-size: 1.15rem; }
+.tour-tip p { margin: 0 0 10px; line-height: 1.6; font-weight: 400; }
+.tour-count { font-size: .78rem; color: var(--muted); margin: 0 !important; }
+.tour-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; }
+.tour-nav { display: flex; gap: 8px; }
+.tour-help { font-weight: 800; font-size: 1rem; }

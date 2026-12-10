@@ -422,6 +422,7 @@ const actions = {
       ...publicFields({ department: me.department, bio: me.bio, availability: me.availability }, privacy),
     });
   }),
+  markTourDone: () => wrap(() => updateDoc(doc(fs, 'users', meId()), { tourDone: true })),
   setPhoto: photo => wrap(() => updateDoc(doc(fs, 'users', meId()), { photo })),
   adminRemovePhoto: uid => wrap(() => updateDoc(doc(fs, 'users', uid), { photo: '' })),
   dismissNotice: idx => wrap(async () => {
