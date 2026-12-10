@@ -484,6 +484,30 @@ function navHtml(me, active) {
   </div>`).join('');
 }
 
+/** 手機版底部分頁列：最常用的五個功能；語言檔案、設定放在右上角頭像選單 */
+function tabbarHtml(me, active) {
+  const b = badgeCounts(me);
+  const tabs = me.role === 'admin'
+    ? [['admin', '檢舉處理', ICONS.shield, b.reports], ['admin/accounts', '帳號管理', ICONS.partners, 0], ['settings', '設定', ICONS.settings, 0]]
+    : [['home', '首頁', ICONS.home, 0], ['search', '搜尋', ICONS.search, 0], ['invitations', '邀請', ICONS.mail, b.inv],
+       ['chat', '聊天', ICONS.chat, b.chat], ['schedule', '交流', ICONS.clock, b.meet]];
+  return tabs.map(([route, label, icon, count]) => `<a href="#/${route}"${active === route ? ' class="active" aria-current="page"' : ''}>
+      <span class="tab-icon">${icon}${count ? `<span class="tab-badge">${count > 99 ? '99+' : count}</span>` : ''}</span><span>${esc(ui(label))}</span></a>`).join('');
+}
+
+/** 手機版右上角頭像選單 */
+function meMenuHtml(me) {
+  const items = me.role === 'admin'
+    ? [['#/settings', ICONS.settings, '設定']]
+    : [['#/profile', ICONS.contact, '我的語言檔案'], ['#/settings', ICONS.settings, '設定']];
+  return `<div class="me-menu" role="menu">
+    <div class="me-menu-head">${avatar(me, 'sm')}<div><strong>${esc(me.name)}</strong><small>${esc(me.email)}</small></div></div>
+    ${items.map(([href, icon, label]) => `<a role="menuitem" href="${href}">${icon}<span>${esc(ui(label))}</span></a>`).join('')}
+    ${me.role !== 'admin' ? `<button type="button" role="menuitem" data-action="start-tour"><span class="me-q">?</span><span>${esc(ui('觀看導覽'))}</span></button>` : ''}
+    <button type="button" role="menuitem" data-action="logout">${ICONS.logout}<span>${esc(ui('登出'))}</span></button>
+  </div>`;
+}
+
 const BRAND_MARK = '<span class="brand-logo" aria-hidden="true"><span>N</span><span class="brand-index">2</span></span>';
 const BRAND_WORDMARK = '<span class="wordmark" role="img" aria-label="NC²meetU"><span>NC<sup>2</sup>meetU</span></span>';
 
@@ -496,8 +520,10 @@ function shell(me, active, content) {
         ${avatar(me, 'sm')}<div><strong>${esc(me.name)}</strong><small>${esc(me.email)}</small></div>
         ${me.role !== 'admin' ? `<button class="icon-btn tour-help" data-action="start-tour" title="${esc(ui('觀看導覽'))}" aria-label="${esc(ui('觀看導覽'))}">?</button>` : ''}
         <button class="icon-btn" data-action="logout" title="${esc(ui('登出'))}" aria-label="${esc(ui('登出'))}">${ICONS.logout}</button>
+        <button type="button" class="me-btn" data-action="me-menu" aria-haspopup="menu" aria-expanded="false" aria-label="${esc(ui('我的'))}">${avatar(me, 'sm')}</button>
       </div>
     </aside>
+    <nav class="tabbar" id="tabbar" aria-label="${esc(ui('主要導覽'))}">${tabbarHtml(me, active)}</nav>
     <main class="main" id="main-content" data-page="${esc(active)}">${content}</main>
   </div>`;
 }
@@ -1539,6 +1565,8 @@ function refreshChatPartial() {
   if (!me || name !== 'chat') return false;
   const nav = document.getElementById('side-nav');
   if (nav) nav.innerHTML = navHtml(me, nav.dataset.active);
+  const tabbar = document.getElementById('tabbar');
+  if (tabbar) tabbar.innerHTML = tabbarHtml(me, nav?.dataset.active);
   const list = document.getElementById('chat-list');
   const o = param && byId(param);
   if (list) list.innerHTML = chatListHtml(me, o ? o.id : null);
@@ -2718,6 +2746,15 @@ const actions = {
     const u = byId(el.dataset.id);
     confirmDialog('移除頭貼', `確定要移除「${esc(u.name)}」的頭貼嗎？`, () => run(() => Store.adminRemovePhoto(u.id), '已移除頭貼'), '移除', true);
   },
+  'me-menu'(el) {
+    const open = document.querySelector('.me-menu');
+    if (open) { closeMeMenu(); return; }
+    const me = currentUser();
+    if (!me) return;
+    document.body.insertAdjacentHTML('beforeend', meMenuHtml(me));
+    el.setAttribute('aria-expanded', 'true');
+    document.querySelector('.me-menu a, .me-menu button')?.focus();
+  },
   'acct-toggle'(el) {
     const u = byId(el.dataset.id);
     if (u.status === 'active') {
@@ -2999,6 +3036,18 @@ document.addEventListener('input', e => {
   ta.style.height = 'auto';
   ta.style.height = `${Math.min(ta.scrollHeight, 140)}px`;
 });
+
+/* ---------- 手機版頭像選單：點選項或點外面就關閉 ---------- */
+function closeMeMenu() {
+  document.querySelector('.me-menu')?.remove();
+  document.querySelector('.me-btn')?.setAttribute('aria-expanded', 'false');
+}
+document.addEventListener('click', e => {
+  if (!document.querySelector('.me-menu')) return;
+  if (e.target.closest('.me-btn')) return;
+  if (!e.target.closest('.me-menu') || e.target.closest('a, button')) setTimeout(closeMeMenu, 0);
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMeMenu(); });
 
 /* ---------- 時段表：用滑鼠拖曳一次選取多格（觸控螢幕維持點一下切換） ---------- */
 let paintValue = null;

@@ -2937,3 +2937,78 @@ select:not([multiple]):not([size]), .field select:not([multiple]):not([size]) {
 .tour-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; }
 .tour-nav { display: flex; gap: 8px; }
 .tour-help { font-weight: 800; font-size: 1rem; }
+
+/* ==========================================================
+ * 手機版版面：上方標題列＋底部分頁列（像一般手機 App）
+ * ========================================================== */
+.tabbar, .me-btn { display: none; }
+@media (max-width: 860px) {
+  :root { --tabbar-h: 62px; }
+  .sidebar { justify-content: space-between; padding: 8px 14px; min-height: 56px; }
+  .sidebar nav#side-nav { display: none; }
+  .brand > span:last-child { display: inline-flex; }
+  .brand .brand-name small { display: none; }
+  .sidebar-user { position: relative; margin-left: auto; }
+  .sidebar-user .icon-btn { display: none; }
+  .me-btn { display: inline-flex; border: 0; background: none; padding: 2px; border-radius: 50%; cursor: pointer; }
+  .me-btn .avatar { display: inline-grid !important; width: 38px; height: 38px; }
+  .me-btn:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+  .me-menu {
+    position: fixed; right: 12px; top: 62px; z-index: 40; width: min(280px, calc(100vw - 24px));
+    background: var(--card, #fff); border: 1px solid var(--line, #e5e7eb); border-radius: 16px;
+    box-shadow: 0 16px 40px rgba(15, 23, 42, .18); padding: 8px; display: flex; flex-direction: column;
+  }
+  .me-menu-head { display: flex; align-items: center; gap: 10px; padding: 8px 10px 12px; border-bottom: 1px solid var(--line, #e5e7eb); margin-bottom: 6px; }
+  .me-menu-head .avatar { display: inline-grid !important; }
+  .me-menu-head div { display: block !important; min-width: 0; }
+  .me-menu-head small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .me-menu a, .me-menu button {
+    display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 0 12px; border-radius: 10px;
+    color: var(--text); text-decoration: none; border: 0; background: none; font: inherit; font-size: 1rem; text-align: left; cursor: pointer;
+  }
+  .me-menu a:hover, .me-menu button:hover { background: var(--primary-soft); }
+  .me-menu svg { width: 20px; height: 20px; flex: none; }
+  .me-q { width: 20px; text-align: center; font-weight: 800; }
+
+  .tabbar {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+    height: calc(var(--tabbar-h) + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom);
+    background: var(--card, #fff); border-top: 1px solid var(--line, #e5e7eb); box-shadow: 0 -4px 16px rgba(15, 23, 42, .06);
+  }
+  .tabbar a {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+    color: var(--muted); text-decoration: none; font-size: .72rem; font-weight: 600; -webkit-tap-highlight-color: transparent;
+  }
+  .tabbar a.active { color: var(--primary); }
+  .tab-icon { position: relative; display: grid; place-items: center; width: 44px; height: 28px; border-radius: 14px; }
+  .tabbar a.active .tab-icon { background: var(--primary-soft); }
+  .tab-icon svg { width: 22px; height: 22px; }
+  .tab-badge {
+    position: absolute; top: -4px; right: 2px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px;
+    background: #e03131; color: #fff; font-size: .68rem; font-weight: 700; line-height: 18px; text-align: center;
+  }
+
+  .main { padding: 18px 16px calc(var(--tabbar-h) + 28px + env(safe-area-inset-bottom)); }
+  .toasts { left: 16px; right: 16px; bottom: calc(var(--tabbar-h) + 12px + env(safe-area-inset-bottom)); align-items: stretch; }
+  .sticky-save { bottom: calc(var(--tabbar-h) + 10px + env(safe-area-inset-bottom)); }
+
+  /* 個人頁：頭像與按鈕直式排列，按鈕橫向並排 */
+  .profile-hero { flex-direction: column; align-items: center; text-align: center; gap: 12px; }
+  .profile-hero > .grow { width: 100%; }
+  .profile-hero .hero-actions { justify-content: center; flex-wrap: wrap; flex-direction: row; gap: 8px; }
+  .profile-hero .hero-actions > * { flex: 1 1 calc(50% - 8px); min-height: 42px; justify-content: center; }
+
+  /* 手指好點：按鈕與表單元件至少 44px 高 */
+  .btn { min-height: 44px; }
+  .btn.sm { min-height: 38px; }
+  input, select, textarea { font-size: 16px; } /* 避免 iPhone 點輸入框時自動放大 */
+
+  /* 聊天：填滿畫面高度（扣掉上方標題列與底部分頁列） */
+  .chat-layout { height: calc(100dvh - 56px - var(--tabbar-h) - 36px - env(safe-area-inset-bottom)); min-height: 360px; }
+  .meet-actions { width: 100%; display: flex; flex-wrap: wrap; gap: 8px; }
+  .meet-actions > * { flex: 1 1 auto; }
+}
+@media (max-width: 860px) {
+  .sticky-save .btn { width: 100%; }
+}

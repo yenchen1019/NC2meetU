@@ -666,6 +666,29 @@ await step('手機版版面可正常顯示', async () => {
   await A.waitForSelector('.msg');
   await A.screenshot({ path: join(SHOTS, '09-chat-mobile.png') });
 });
+await step('手機版：底部分頁列可切換頁面，右上角頭像選單有語言檔案、設定、導覽、登出', async () => {
+  assert(await A.isVisible('#tabbar'), '看不到底部分頁列');
+  assert(!(await A.isVisible('#side-nav')), '手機版不應顯示側邊導覽');
+  for (const [route, label] of [['schedule', '交流'], ['invitations', '邀請'], ['search', '搜尋']]) {
+    await A.click(`#tabbar a[href="#/${route}"]`);
+    await A.waitForSelector(`#tabbar a.active[href="#/${route}"]`);
+    assert((await A.textContent(`#tabbar a[href="#/${route}"]`)).includes(label), `分頁「${label}」名稱錯誤`);
+  }
+  await A.click('.me-btn');
+  await A.waitForSelector('.me-menu');
+  await A.click('.me-menu a[href="#/profile"]');
+  await A.waitForSelector('form[data-form=profile]');
+  assert(!(await A.locator('.me-menu').count()), '點選後選單沒有關閉');
+  await A.click('.me-btn');
+  await A.click('.me-menu [data-action=start-tour]');
+  await A.waitForSelector('.tour-layer');
+  await A.click('[data-action=tour-next]');
+  const spot = await A.locator('.tour-spot').boundingBox();
+  const tab = await A.locator('#tabbar a[href="#/search"]').boundingBox();
+  assert(spot && tab && Math.abs(spot.y - tab.y) < 12, '手機版導覽沒有指向底部的「搜尋」');
+  await A.click('[data-action=tour-skip]');
+  await A.setViewportSize({ width: 1280, height: 860 });
+});
 
 const realErrors = consoleErrors.filter(e => !e.includes('讀取失敗') && !e.includes('permission-denied') && !e.includes('invalid-credential') && !e.includes('請使用政大') && !e.includes('Failed to load resource'));
 await step('過程中沒有 JavaScript 錯誤', async () => {

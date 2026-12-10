@@ -135,13 +135,13 @@ document.addEventListener('change', e => { if (e.target.closest('form[data-form=
 /* ---------- 2. 導覽 ---------- */
 const TOUR_STEPS = [
   { sel: null, title: '歡迎來到 NC²meetU！', text: '花 30 秒認識一下主要功能，帶你從找語伴一路到安排第一次交流。' },
-  { sel: '#side-nav a[href="#/search"]', title: '搜尋學伴', text: '依語言、程度、學習目標與共同時段找語伴，每位候選人都會顯示契合度和符合的條件。' },
-  { sel: '#side-nav a[href="#/invitations"]', title: '邀請管理', text: '在這裡送出、接受或婉拒學伴邀請。對方接受後就成為語伴，才看得到彼此的聯絡方式。' },
-  { sel: '#side-nav a[href="#/chat"]', title: '聊天', text: '和配對成功的語伴一對一聊天，打聲招呼、約時間都在這裡。' },
-  { sel: '#side-nav a[href="#/schedule"]', title: '交流安排', text: '比對雙方的共同時段、提出交流時間；線上交流可以附上 Google Meet 連結。' },
-  { sel: '#side-nav a[href="#/profile"]', title: '我的語言檔案', text: '隨時修改語言、目標和可交流時段。資料越完整，媒合越準確。' },
-  { sel: '#side-nav a[href^="#/settings"]', title: '設定', text: '隱私設定、封鎖名單、外觀主題和介面語言都在這裡。' },
-  { sel: '[data-action="start-tour"]', title: '準備好了！', text: '想再看一次導覽，隨時按這個「?」。現在就去找第一位語伴吧！' },
+  { sel: '#side-nav a[href="#/search"], #tabbar a[href="#/search"]', title: '搜尋學伴', text: '依語言、程度、學習目標與共同時段找語伴，每位候選人都會顯示契合度和符合的條件。' },
+  { sel: '#side-nav a[href="#/invitations"], #tabbar a[href="#/invitations"]', title: '邀請管理', text: '在這裡送出、接受或婉拒學伴邀請。對方接受後就成為語伴，才看得到彼此的聯絡方式。' },
+  { sel: '#side-nav a[href="#/chat"], #tabbar a[href="#/chat"]', title: '聊天', text: '和配對成功的語伴一對一聊天，打聲招呼、約時間都在這裡。' },
+  { sel: '#side-nav a[href="#/schedule"], #tabbar a[href="#/schedule"]', title: '交流安排', text: '比對雙方的共同時段、提出交流時間；線上交流可以附上 Google Meet 連結。' },
+  { sel: '#side-nav a[href="#/profile"], .me-btn', title: '我的語言檔案', text: '隨時修改語言、目標和可交流時段。資料越完整，媒合越準確。（手機版在右上角的頭像裡）' },
+  { sel: '#side-nav a[href^="#/settings"], .me-btn', title: '設定', text: '隱私設定、封鎖名單、外觀主題和介面語言都在這裡。（手機版在右上角的頭像裡）' },
+  { sel: '.sidebar-user [data-action="start-tour"], .me-btn', title: '準備好了！', text: '想再看一次導覽，隨時按「?」（手機版在右上角的頭像裡）。現在就去找第一位語伴吧！' },
 ];
 let tour = null;
 let tourDismissed = false; // 這次登入已看完或略過，不再自動跳出
@@ -176,8 +176,7 @@ function renderTour() {
         <button class="btn primary sm" data-action="tour-next">${esc(ui(last ? '開始使用' : tour.i === 0 ? '開始導覽' : '下一步'))}</button>
       </span>
     </div>`;
-  const target = s.sel && document.querySelector(s.sel);
-  target?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  tourTarget(s)?.scrollIntoView({ block: 'nearest', inline: 'center' });
   placeTour();
   tip.querySelector('[data-action="tour-next"]')?.focus();
 }
@@ -188,8 +187,7 @@ function placeTour() {
   const s = TOUR_STEPS[tour.i];
   const spot = tour.layer.querySelector('.tour-spot');
   const tip = tour.layer.querySelector('.tour-tip');
-  const target = s.sel && document.querySelector(s.sel);
-  const r = target?.getBoundingClientRect();
+  const r = tourTarget(s)?.getBoundingClientRect();
   const visible = r && r.width > 0 && r.height > 0;
   tour.layer.classList.toggle('centered', !visible);
   if (!visible) { spot.removeAttribute('style'); tip.removeAttribute('style'); return; }
@@ -207,6 +205,15 @@ function placeTour() {
   }
   tip.style.left = `${Math.max(12, left)}px`;
   tip.style.top = `${Math.min(Math.max(12, top), vh - th - 12)}px`;
+}
+
+/** 同一步驟可列出桌機與手機版的元素，取第一個看得到的 */
+function tourTarget(s) {
+  if (!s.sel) return null;
+  return [...document.querySelectorAll(s.sel)].find(el => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
+  }) || null;
 }
 
 function endTour(done = true) {
