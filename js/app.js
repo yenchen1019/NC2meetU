@@ -499,7 +499,7 @@ function tabbarHtml(me, active) {
 function meMenuHtml(me) {
   const items = me.role === 'admin'
     ? [['#/settings', ICONS.settings, '設定']]
-    : [['#/profile', ICONS.contact, '我的語言檔案'], ['#/settings', ICONS.settings, '設定']];
+    : [['#/profile', ICONS.contact, '我的語言檔案'], ['#/progress', ICONS.spark, '學習歷程'], ['#/settings', ICONS.settings, '設定']];
   return `<div class="me-menu" role="menu">
     <div class="me-menu-head">${avatar(me, 'sm')}<div><strong>${esc(me.name)}</strong><small>${esc(me.email)}</small></div></div>
     ${items.map(([href, icon, label]) => `<a role="menuitem" href="${href}">${icon}<span>${esc(ui(label))}</span></a>`).join('')}
