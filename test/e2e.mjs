@@ -416,7 +416,7 @@ await step('線上視訊：可貼 Meet 連結（拒絕不合法網址），確�
   await M.close(); await Y.close();
 });
 await step('隱私：關閉公開系所後，非語伴看不到；語伴仍看得到', async () => {
-  await A.goto(`${BASE}#/settings`);
+  await A.goto(`${BASE}#/settings/privacy`);
   await A.click('form[data-form=privacy] label:has(> input[name=showDepartment])');
   assert(!(await A.isChecked('form[data-form=privacy] [name=showDepartment]')), '未取消勾選');
   await A.click('form[data-form=privacy] button[type=submit]');
@@ -424,7 +424,9 @@ await step('隱私：關閉公開系所後，非語伴看不到；語伴仍看�
   const uidA = await A.evaluate(() => Store.authUser.uid);
   const pub = await A.evaluate(id => JSON.parse(localStorage.getItem('fake-db'))[`users/${id}`].department, uidA);
   assert(pub === '', `公開檔案仍有系所：${pub}`);
-  await B.goto(`${BASE}#/schedule`);
+  // 系所設為不公開後，連語伴也看不到（設定說明：只有自己看得到）；聯絡方式語伴仍看得到
+  await B.goto(`${BASE}#/user/${uidA}`);
+  await B.waitForSelector('text=系所未公開');
   await B.waitForSelector('text=swim_nccu');
 });
 
@@ -521,7 +523,7 @@ await step('政大 Google 帳號免驗證信直接進入系統，且只限政大
   await G.click('[data-action=google-login]');
   await G.waitForSelector('.sidebar', { timeout: 5000 });
   assert((await G.evaluate(() => window.__lastGoogleParams.hd)) === 'g.nccu.edu.tw', '沒有限制網域');
-  await G.goto(`${BASE}#/settings`);
+  await G.goto(`${BASE}#/settings/account`);
   await G.waitForSelector('text=不需要在這裡設定');
 });
 await step('Google 帳號可一鍵使用 Google 頭貼，也可移除', async () => {
@@ -556,7 +558,7 @@ await step('點選曾經登入的信箱帳號會帶入信箱；可從裝置移�
 
 console.log('\n⑥ 其他');
 await step('變更密碼後可用新密碼登入', async () => {
-  await A.goto(`${BASE}#/settings`);
+  await A.goto(`${BASE}#/settings/account`);
   await A.fill('form[data-form=password] [name=current]', 'secret123');
   await A.fill('form[data-form=password] [name=next]', 'newpass456');
   await A.fill('form[data-form=password] [name=next2]', 'newpass456');
