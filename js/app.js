@@ -735,7 +735,7 @@ function viewHome(me) {
           return `<li class="list-item">${avatar(o, 'sm')}<div class="grow">
             <a href="#/schedule/${encodeURIComponent(m.id)}"><strong>${esc(o.name)}</strong></a>
             <small>${esc(fmtDateLabel(m.date))} · ${esc(meetingTime(m))} · ${searchLabel(m.mode)}</small></div>
-            ${joinButton(m)}</li>`;
+            ${sessionButton(m)}${joinButton(m)}</li>`;
         }).join('')}</ul>` : `<a class="btn soft sm" href="#/schedule">${searchLabel('安排交流')}</a>`}
       </section>` : ''}
     </div>
@@ -1177,9 +1177,12 @@ function meetingRow(me, m, actions = '') {
     <div class="meet-date"><b>${fmtDateLabel(m.date)}</b><span>${meetingTime(m)}</span></div>
     <div class="grow"><div class="meet-who"><a class="schedule-profile-link" href="#/user/${esc(o.id)}">${avatar(o, 'sm')}<strong>${esc(o.name)}</strong></a>${statusChip(m.status === 'proposed' && !active ? 'expired' : m.status)}</div>
       <small class="muted">${searchLabel(m.mode)}${detail ? `・${detail}` : ''}${m.note ? `・${esc(m.note)}` : ''} · ${searchLabel(m.proposerId === me.id ? '由你提出' : '由對方提出')}</small></div>
-    <div class="meet-actions">${active ? joinButton(m) : ''}${editBtn}${actions}</div>
+    <div class="meet-actions">${m.status === 'confirmed' && active ? sessionButton(m) : ''}${active ? joinButton(m) : ''}${editBtn}${actions}</div>
   </li>`;
 }
+
+/** 已確認的交流：進入交流模式（雙語輪替計時器＋破冰話題） */
+const sessionButton = m => `<a class="btn primary sm session-start-btn" href="#/session/${encodeURIComponent(m.id)}">▶ ${searchLabel('開始交流')}</a>`;
 
 /** 會議連結／見面地點欄位（提出時間與修改時共用） */
 function meetingPlaceFields(mode, m = {}) {
@@ -2201,13 +2204,15 @@ function router() {
       invitations: () => viewInvitations(me, param),
       schedule: () => viewSchedule(me),
       chat: () => viewChat(me, param),
+      session: () => viewSession(me, param),
       profile: () => viewProfile(me),
       settings: () => viewSettings(me, param),
     };
     if (!views[name]) { location.replace('#/home'); return; }
     if (name !== 'chat') Store.closeChat();
+    if (name !== 'session') Store.closeSession();
     if (name !== 'chat' || chatReplyDraft?.otherId !== param) chatReplyDraft = null;
-    const active = { user: 'search', 'user-preview': 'profile' }[name] || name;
+    const active = { user: 'search', 'user-preview': 'profile', session: 'schedule' }[name] || name;
     if (name === 'search') rememberSearchDisclosure();
     appEl.innerHTML = shell(me, active, views[name]());
     if (name === 'chat') afterChatRender(me, param);

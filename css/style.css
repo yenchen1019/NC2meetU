@@ -2938,8 +2938,7 @@ select:not([multiple]):not([size]), .field select:not([multiple]):not([size]) {
 .tour-nav { display: flex; gap: 8px; }
 .tour-help { font-weight: 800; font-size: 1rem; }
 
-/* ==========================================================
- * 手機版版面：上方標題列＋底部分頁列（像一般手機 App）
+/* =================================================== * 手機版版面：上方標題列＋底部分頁列（像一般手機 App）
  * ========================================================== */
 .tabbar, .me-btn { display: none; }
 @media (max-width: 860px) {
@@ -3011,4 +3010,53 @@ select:not([multiple]):not([size]), .field select:not([multiple]):not([size]) {
 }
 @media (max-width: 860px) {
   .sticky-save .btn { width: 100%; }
+=======
+/* ---------- 交流模式（雙語輪替計時器＋破冰話題） ---------- */
+.session-page { display: flex; flex-direction: column; gap: 16px; }
+.session-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.session-who { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 200px; }
+.session-who strong { display: block; }
+.session-links { display: flex; gap: 8px; flex-wrap: wrap; }
+.session-setup h1 { display: flex; align-items: center; gap: 10px; font-size: 1.5rem; }
+.session-setup h1 svg { width: 28px; height: 28px; color: var(--primary); }
+.session-setup-form { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin: 18px 0 8px; }
+.session-setup-form .field { min-width: 140px; margin: 0; }
+.session-swap { padding-bottom: 10px; color: var(--muted); }
+.session-swap svg { width: 20px; height: 20px; }
+.session-go { padding: 12px 22px; font-size: 1.05rem; }
+.session-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.session-timer { text-align: center; padding: 28px 20px; }
+.session-now { margin: 0; color: var(--muted); font-weight: 600; }
+.session-lang { font-size: clamp(2rem, 6vw, 3rem); font-weight: 800; margin: 4px 0 18px; color: var(--primary); }
+.session-timer[data-lang-index="1"] .session-lang { color: var(--accent, var(--primary-dark)); }
+.session-ring {
+  --p: 0; width: min(240px, 62vw); aspect-ratio: 1; margin: 0 auto 14px; border-radius: 50%; display: grid; place-items: center;
+  background: conic-gradient(var(--primary) calc(var(--p) * 360deg), var(--primary-soft) 0);
+  transition: background .3s;
+}
+.session-timer[data-lang-index="1"] .session-ring { background: conic-gradient(var(--accent, var(--primary-dark)) calc(var(--p) * 360deg), var(--primary-soft) 0); }
+.session-ring::before { content: ''; grid-area: 1 / 1; width: 82%; height: 82%; border-radius: 50%; background: var(--card, #fff); }
+.session-time { grid-area: 1 / 1; position: relative; font-size: clamp(2.4rem, 8vw, 3.4rem); font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: .02em; }
+.session-timer.is-paused .session-time { opacity: .55; }
+.session-paused { font-weight: 700; color: var(--warn, #e8590c); margin: 0 0 6px; }
+.session-controls { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; margin: 14px 0 6px; }
+.topic-card { padding: 24px; display: flex; flex-direction: column; gap: 10px; }
+.topic-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.topic-top .chip svg { width: 14px; height: 14px; vertical-align: -2px; }
+.topic-zh { font-size: 1.45rem; font-weight: 700; line-height: 1.5; margin: 8px 0 0; }
+.topic-en { color: var(--muted); margin: 0; }
+.topic-hint { background: var(--primary-soft); color: var(--primary-dark); border-radius: 12px; padding: 10px 14px; font-weight: 600; margin: 6px 0; }
+.topic-card .btn { align-self: flex-start; }
+.topic-count { margin-top: -4px; }
+.session-summary { text-align: center; padding: 32px 20px; }
+.session-done { font-size: 3rem; margin: 0; }
+.summary-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 22px auto; max-width: 640px; }
+.summary-stats div { background: var(--primary-soft); border-radius: 14px; padding: 14px 8px; }
+.summary-stats b { display: block; font-size: 1.8rem; color: var(--primary-dark); }
+.summary-stats span { font-size: .85rem; color: var(--muted); }
+.summary-topics { text-align: left; max-width: 560px; margin: 0 auto 10px; color: var(--muted); }
+.session-start-btn { white-space: nowrap; }
+@media (max-width: 860px) {
+  .session-grid { grid-template-columns: 1fr; }
+  .summary-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

@@ -49,6 +49,7 @@ let raw = null;
 let unsubs = [];
 let partnerUnsubs = new Map();
 let chat = null; // 目前開啟的聊天室 { pid, messages, unsub }
+let session = null; // 目前開啟的交流模式 { id, state, unsub }（meetings/{id}/session/state，雙方同步）
 let built = null;
 const listeners = new Set();
 
@@ -70,6 +71,7 @@ function emit() {
 
 function teardown() {
   closeChat();
+  closeSession();
   unsubs.forEach(u => u());
   partnerUnsubs.forEach(u => u());
   unsubs = [];
@@ -231,6 +233,25 @@ function openChat(pid) {
 function closeChat() {
   if (chat?.unsub) chat.unsub();
   chat = null;
+}
+
+/* ---------- 交流模式：計時器與話題卡的共享狀態 ---------- */
+function openSession(meetingId) {
+  if (session?.id === meetingId) return;
+  closeSession();
+  session = { id: meetingId, state: undefined, unsub: null };
+  session.unsub = onSnapshot(doc(fs, 'meetings', meetingId, 'session', 'state'), s => {
+    if (!session || session.id !== meetingId) return;
+    session.state = s.exists() ? s.data() : null;
+    emit();
+  }, err => {
+    console.warn('[session] 讀取失敗：', err.code || err);
+    if (session && session.id === meetingId) { session.state = null; session.error = true; emit(); }
+  });
+}
+function closeSession() {
+  if (session?.unsub) session.unsub();
+  session = null;
 }
 
 onAuthStateChanged(auth, user => { handleUser(user); });
@@ -470,6 +491,8 @@ const actions = {
   recallMessage: (otherId, messageId) => wrap(() => updateDoc(
     doc(fs, 'pairs', pairId(meId(), otherId), 'messages', messageId), { text: '', recalled: true }
   )),
+  updateSession: (meetingId, patch) => wrap(() => setDoc(doc(fs, 'meetings', meetingId, 'session', 'state'),
+    { ...patch, updatedAt: now(), updatedBy: meId() }, { merge: true })),
   markChatRead: pid => wrap(() => updateDoc(doc(fs, 'pairs', pid), { [`lastRead.${meId()}`]: now() })),
 
   /* ----- 交流安排 ----- */
@@ -554,6 +577,11 @@ window.Store = {
   onChange(fn) { listeners.add(fn); },
   openChat,
   closeChat,
+  openSession,
+  closeSession,
+  /** 交流模式的共享狀態：undefined = 讀取中、null = 尚未開始 */
+  sessionState(meetingId) { return session?.id === meetingId ? session.state : undefined; },
+  sessionError(meetingId) { return session?.id === meetingId && !!session.error; },
   /** 目前開啟聊天室的訊息；尚未載入時為 null */
   chatMessages(pid) { return chat?.pid === pid ? chat.messages : null; },
   chatError(pid) { return chat?.pid === pid && !!chat.error; },

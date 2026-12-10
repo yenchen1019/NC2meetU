@@ -483,6 +483,61 @@ await step('線上視訊：可貼 Meet 連結（拒絕不合法網址），確�
   await Y.screenshot({ path: join(SHOTS, '10-home-meet.png') });
   await M.close(); await Y.close();
 });
+console.log('\n③-2 交流模式（雙語輪替計時器＋破冰話題，雙方同步）');
+let sessionUrl = '';
+await step('已確認的交流有「開始交流」，預設先說對方母語（韓文）再說我的母語（中文）', async () => {
+  await A.goto(`${BASE}#/schedule`);
+  const btn = A.locator('.meet .session-start-btn').first();
+  await btn.waitFor();
+  sessionUrl = await btn.getAttribute('href');
+  await btn.click();
+  await A.waitForSelector('form[data-form=session-start]');
+  assert((await A.inputValue('[name=lang0]')) === '韓文' && (await A.inputValue('[name=lang1]')) === '中文', '預設語言順序錯誤');
+  await A.selectOption('[name=minutes]', '5');
+  await A.screenshot({ path: join(SHOTS, '12-session-setup.png') });
+});
+await step('開始後雙方畫面同步：計時、目前語言與話題相同', async () => {
+  await A.click('form[data-form=session-start] button[type=submit]');
+  await A.waitForSelector('#session-time');
+  assert((await A.textContent('#session-lang')).includes('韓文'), '目前語言應為韓文');
+  await B.goto(`${BASE}${sessionUrl}`);
+  await B.waitForSelector('#session-time', { timeout: 5000 });
+  assert((await B.textContent('#session-lang')).includes('韓文'), 'B 的目前語言應為韓文');
+  const [ta, tb] = [await A.textContent('.topic-zh'), await B.textContent('.topic-zh')];
+  assert(ta === tb, `話題不同步：${ta} / ${tb}`);
+  const t1 = await A.textContent('#session-time');
+  await A.waitForTimeout(1300);
+  assert((await A.textContent('#session-time')) !== t1, '倒數沒有在跑');
+  const sa = await A.textContent('#session-time'); const sb = await B.textContent('#session-time');
+  const sec = s => Number(s.split(':')[0]) * 60 + Number(s.split(':')[1]);
+  assert(Math.abs(sec(sa) - sec(sb)) <= 1, `雙方時間不一致：${sa} / ${sb}`);
+  await A.screenshot({ path: join(SHOTS, '13-session-live.png') });
+});
+await step('B 換話題，A 立即看到；換下一個語言後雙方都變成中文', async () => {
+  const before = await A.textContent('.topic-zh');
+  await B.click('[data-action=session-topic]');
+  await A.waitForFunction(b => document.querySelector('.topic-zh')?.textContent !== b, before, { timeout: 5000 });
+  await A.click('[data-action=session-skip]');
+  await A.waitForFunction(() => document.querySelector('#session-lang')?.textContent.includes('中文'), null, { timeout: 5000 });
+  await B.waitForFunction(() => document.querySelector('#session-lang')?.textContent.includes('中文'), null, { timeout: 5000 });
+  assert((await B.textContent('#session-round')).includes('第 2 輪'), '輪次沒有更新');
+});
+await step('暫停會同步，結束後雙方都看到交流總結', async () => {
+  await B.click('[data-action=session-pause]');
+  await A.waitForSelector('text=已暫停', { timeout: 5000 });
+  const p1 = await A.textContent('#session-time');
+  await A.waitForTimeout(1200);
+  assert((await A.textContent('#session-time')) === p1, '暫停後仍在倒數');
+  await A.click('[data-action=session-end]');
+  await A.click('[data-action=confirm-ok]');
+  await A.waitForSelector('text=交流完成', { timeout: 5000 });
+  await B.waitForSelector('text=交流完成', { timeout: 5000 });
+  assert((await B.locator('.summary-topics li').count()) === 2, '總結的話題數應為 2');
+  const stats = await B.locator('.summary-stats b').allTextContents();
+  const sec = s => Number(s.split(':')[0]) * 60 + Number(s.split(':')[1]);
+  assert(sec(stats[0]) < 30 && sec(stats[1]) < 30, `跳過的時間不應算進說話時間：${stats}`);
+  await B.screenshot({ path: join(SHOTS, '14-session-summary.png') });
+});
 await step('隱私：關閉公開系所後，非語伴看不到；語伴仍看得到', async () => {
   await A.goto(`${BASE}#/settings/privacy`);
   await A.click('form[data-form=privacy] label:has(> input[name=showDepartment])');
@@ -518,6 +573,10 @@ await step('被封鎖的 Kevin 搜尋不到 A', async () => {
   await K.goto(`${BASE}#/search`);
   await K.waitForSelector('#search-results');
   assert(!(await K.content()).includes('申同學'), 'Kevin 仍看得到 A');
+});
+await step('非交流雙方打開交流模式網址會被擋下', async () => {
+  await K.goto(`${BASE}${sessionUrl}`);
+  await K.waitForSelector('text=找不到這次交流');
 });
 const C = await newPage('C');
 await login(C, 'admin@nccu.edu.tw', 'admin123');

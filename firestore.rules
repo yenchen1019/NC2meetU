@@ -197,6 +197,12 @@ service cloud.firestore {
         // 管理者停權帳號時取消
         || (isAdmin() && request.resource.data.status == 'cancelled')
       );
+
+      // 交流模式：計時器與話題卡的共享狀態，只有交流雙方可讀寫
+      match /session/{docId} {
+        allow read, write: if verified()
+          && uid() in get(/databases/$(database)/documents/meetings/$(meetingId)).data.participants;
+      }
     }
 
     // 會議連結只接受 http(s) 網址
