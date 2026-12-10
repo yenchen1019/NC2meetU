@@ -202,6 +202,26 @@ export function buildDemo() {
   docs['meetings/mt_seed1'].note = '先中文 30 分鐘、日文 30 分鐘';
   docs['meetings/mt_seed2'].link = 'https://meet.google.com/abc-defg-hij';
 
+  // 過去三週王小明和佐藤由紀每週都有交流（示範連續週數 🔥3 與學習歷程）
+  const pastDate = daysAgo => {
+    const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - daysAgo);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+  [[7, 32, 3], [14, 30, 4], [21, 28, 2]].forEach(([ago, minutes, topics], i) => {
+    const id = `mt_past${i + 1}`;
+    const date = pastDate(ago);
+    docs[`meetings/${id}`] = {
+      proposerId: 'u_ming', partnerId: 'u_yuki', participants: ['u_ming', 'u_yuki'], slot: '0-h19', date,
+      startMinute: 19 * 60, endMinute: 19 * 60 + 30, mode: '校內面對面', place: '綜院一樓咖啡廳', note: '',
+      status: 'confirmed', createdAt: now - (ago + 3) * 24 * H, updatedAt: now - (ago + 2) * 24 * H,
+    };
+    const half = minutes * 30000;
+    docs[`exchangeLogs/${id}`] = {
+      meetingId: id, participants: ['u_ming', 'u_yuki'], pairId: pairId('u_ming', 'u_yuki'), date,
+      endedAt: now - ago * 24 * H, langs: ['日文', '中文'], langMs: [half, half], minutes, topics, updatedAt: now - ago * 24 * H,
+    };
+  });
+
   docs['reports/rp_seed1'] = {
     reporterId: 'u_anna', targetId: 'u_kevin', reason: '廣告或詐騙',
     detail: '自我介紹與邀請訊息一直要求加 LINE 參加投資群組，看起來不是想做語言交換。',

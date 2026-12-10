@@ -56,7 +56,7 @@ const listeners = new Set();
 function emptyRaw() {
   return {
     users: new Map(), shared: new Map(), privates: new Map(),
-    invitations: new Map(), meetings: new Map(), reports: new Map(), pairs: new Map(),
+    invitations: new Map(), meetings: new Map(), reports: new Map(), pairs: new Map(), logs: new Map(),
     myBlocks: new Map(), blockedMe: new Map(),
     pending: new Set(),
   };
@@ -189,6 +189,8 @@ function subscribe(user) {
     s => { raw.myBlocks = snapMap(s); syncPartners(); });
   listen('blockedMe', query(collection(fs, 'blocks'), where('blocked', '==', uid)),
     s => { raw.blockedMe = new Map(s.docs.map(d => [d.data().blocker, d.data()])); syncPartners(); });
+  listen('logs', query(collection(fs, 'exchangeLogs'), where('participants', 'array-contains', uid)),
+    s => { raw.logs = snapMap(s); });
   listen('pairs', query(collection(fs, 'pairs'), where('members', 'array-contains', uid)),
     s => { raw.pairs = snapMap(s); syncPartners(); });
 }
@@ -265,7 +267,7 @@ const DEFAULT_PRIVACY = { searchable: true, showDepartment: true, showBio: true,
 function build() {
   if (built) return built;
   const me = state.authUser?.uid;
-  if (!raw || !me) return (built = { users: [], invitations: [], meetings: [], reports: [], pairs: [] });
+  if (!raw || !me) return (built = { users: [], invitations: [], meetings: [], reports: [], pairs: [], logs: [] });
   const myBlocked = [...raw.myBlocks.values()].map(b => b.blocked);
 
   const users = [...raw.users].map(([id, d]) => {
@@ -300,6 +302,7 @@ function build() {
     meetings: list(raw.meetings),
     reports: list(raw.reports),
     pairs: list(raw.pairs),
+    logs: list(raw.logs),
   };
   return built;
 }
@@ -491,6 +494,13 @@ const actions = {
   recallMessage: (otherId, messageId) => wrap(() => updateDoc(
     doc(fs, 'pairs', pairId(meId(), otherId), 'messages', messageId), { text: '', recalled: true }
   )),
+  /** 結束交流：更新共享狀態，並寫入交流紀錄（學習歷程與連續週數用） */
+  endSession: (meetingId, patch, log) => wrap(async () => {
+    const batch = writeBatch(fs);
+    batch.set(doc(fs, 'meetings', meetingId, 'session', 'state'), { ...patch, updatedAt: now(), updatedBy: meId() }, { merge: true });
+    batch.set(doc(fs, 'exchangeLogs', meetingId), { ...log, updatedAt: now() });
+    await batch.commit();
+  }),
   updateSession: (meetingId, patch) => wrap(() => setDoc(doc(fs, 'meetings', meetingId, 'session', 'state'),
     { ...patch, updatedAt: now(), updatedBy: meId() }, { merge: true })),
   markChatRead: pid => wrap(() => updateDoc(doc(fs, 'pairs', pid), { [`lastRead.${meId()}`]: now() })),

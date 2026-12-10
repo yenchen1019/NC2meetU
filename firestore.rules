@@ -217,6 +217,16 @@ service cloud.firestore {
           && d.photo.matches('^(data:image/(jpeg|png|webp);base64,.+|https://lh[0-9][.]googleusercontent[.]com/.+)$'));
     }
 
+    // 交流紀錄（交流模式結束時寫入；學習歷程與連續週數用）：只有交流雙方可讀寫
+    match /exchangeLogs/{meetingId} {
+      allow read: if verified() && uid() in resource.data.participants;
+      allow create, update: if verified()
+        && uid() in get(/databases/$(database)/documents/meetings/$(meetingId)).data.participants
+        && request.resource.data.participants == get(/databases/$(database)/documents/meetings/$(meetingId)).data.participants
+        && request.resource.data.minutes is number
+        && request.resource.data.minutes >= 0 && request.resource.data.minutes <= 600;
+    }
+
     // ---------- D4 檢舉紀錄 ----------
     match /reports/{reportId} {
       allow read: if isAdmin() || (verified() && resource.data.reporterId == uid());

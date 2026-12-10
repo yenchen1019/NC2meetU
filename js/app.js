@@ -466,14 +466,14 @@ function showFormError(form, msg) {
  * ========================================================== */
 function navHtml(me, active) {
   const icons = { home: ICONS.home, search: ICONS.search, invitations: ICONS.mail, chat: ICONS.chat,
-    schedule: ICONS.clock, profile: ICONS.contact, settings: ICONS.settings, admin: ICONS.shield, 'admin/accounts': ICONS.partners };
+    schedule: ICONS.clock, progress: ICONS.spark, profile: ICONS.contact, settings: ICONS.settings, admin: ICONS.shield, 'admin/accounts': ICONS.partners };
   const b = badgeCounts(me);
   const groups = me.role === 'admin'
     ? [['管理', [['admin', '檢舉處理', b.reports], ['admin/accounts', '帳號管理', 0]]],
        ['個人', [['settings', '設定', 0]]]]
     : [['總覽', [['home', '首頁', 0]]],
        ['媒合', [['search', '搜尋學伴', 0], ['invitations', '邀請管理', b.inv]]],
-       ['交流', [['chat', '聊天', b.chat], ['schedule', '交流安排', b.meet]]],
+       ['交流', [['chat', '聊天', b.chat], ['schedule', '交流安排', b.meet], ['progress', '學習歷程', 0]]],
        ['個人', [['profile', '我的語言檔案', 0], ['settings', '設定', 0]]]];
   return groups.map(([label, links]) => `<div class="nav-group">
     <span class="nav-group-title">${esc(ui(label))}</span>
@@ -716,6 +716,7 @@ function viewHome(me) {
     <span class="home-count">${esc(new Intl.NumberFormat(uiLocale).format(count))}</span>${ICONS.forward}</a></li>` : '';
   const actions = actionLink(b.inv, '待回覆的邀請', '#/invitations/received')
     + actionLink(b.meet, '待我確認的交流', '#/schedule/confirm')
+    + streakReminders(me)
     + (comp.pct < 100 ? `<li><a href="#/profile"><span><strong>${searchLabel('語言檔案完成度 {percent}', { percent: uiPercent(comp.pct) })}</strong>
       <small>${searchLabel('尚未填寫：{fields}。完整的檔案能讓媒合結果更準確。', { fields: uiList(comp.missing) })}</small></span>${ICONS.forward}</a></li>` : '');
   return `<div class="home-hub">
@@ -1422,7 +1423,7 @@ function chatListHtml(me, activeId) {
     return `<a class="chat-item ${active ? 'active' : ''}" href="#/${destination}/${esc(o.id)}"
       ${active ? `title="${profileLabel}" aria-label="${profileLabel}"` : ''}>
       ${avatar(o, 'sm')}
-      <span class="grow"><strong>${esc(o.name)}</strong><small class="muted">${info.last ? `${esc(fmtChatDay(info.last))} ${fmtClock(info.last)}` : searchLabel('還沒有訊息')}</small></span>
+      <span class="grow"><strong>${esc(o.name)} ${streakBadge(me, o)}</strong><small class="muted">${info.last ? `${esc(fmtChatDay(info.last))} ${fmtClock(info.last)}` : searchLabel('還沒有訊息')}</small></span>
       ${info.unread ? `<span class="dot" aria-label="${searchLabel('有未讀訊息')}"></span>` : ''}
     </a>`;
   }).join('');
@@ -2205,6 +2206,7 @@ function router() {
       schedule: () => viewSchedule(me),
       chat: () => viewChat(me, param),
       session: () => viewSession(me, param),
+      progress: () => viewProgress(me),
       profile: () => viewProfile(me),
       settings: () => viewSettings(me, param),
     };

@@ -470,6 +470,13 @@ await step('線上視訊：可貼 Meet 連結（拒絕不合法網址），確�
   await f.locator('button[type=submit]').click();
   await expectToast(M, '等待對方確認');
   await M.waitForSelector('.meet a[href="https://meet.google.com/abc-defg-hij"]', { timeout: 5000 });
+  // 示範資料：王小明與由紀過去 3 週每週都有交流 → 🔥3；本週還沒交流 → 首頁提醒
+  await M.goto(`${BASE}#/progress`);
+  await M.waitForSelector('.streak-list .list-item:has-text("佐藤 由紀") .streak:has-text("3")');
+  assert((await M.locator('.progress-stats b').nth(3).textContent()).includes('3'), '最長連續週數應為 3');
+  await M.screenshot({ path: join(SHOTS, '15-progress.png'), fullPage: true });
+  await M.goto(`${BASE}#/home`);
+  await M.waitForSelector('text=這週還沒跟 佐藤 由紀 交流');
   // 由紀確認後，首頁「即將進行的交流」出現加入會議
   const Y = await newPage('Y');
   await login(Y, '113ex001@nccu.edu.tw', 'demo123');
@@ -537,6 +544,23 @@ await step('暫停會同步，結束後雙方都看到交流總結', async () =>
   const sec = s => Number(s.split(':')[0]) * 60 + Number(s.split(':')[1]);
   assert(sec(stats[0]) < 30 && sec(stats[1]) < 30, `跳過的時間不應算進說話時間：${stats}`);
   await B.screenshot({ path: join(SHOTS, '14-session-summary.png') });
+});
+await step('交流總結可一鍵「下週同一時間再約」，對方收到待確認', async () => {
+  await B.click('[data-action=session-again]');
+  await expectToast(B, '已提出下週同一時間');
+  await B.waitForSelector('text=已約好下週');
+  await A.goto(`${BASE}#/schedule`);
+  await A.waitForSelector('.meet [data-action=mt-confirm]', { timeout: 5000 });
+});
+await step('學習歷程：記錄交流次數、各語言說話時間、徽章；聊天列表顯示 🔥 連續週數', async () => {
+  await A.goto(`${BASE}#/progress`);
+  await A.waitForSelector('text=我的語言學習歷程');
+  const first = await A.locator('.progress-stats b').first().textContent();
+  assert(first.trim() === '1', `完成的交流應為 1，實際 ${first}`);
+  assert(await A.locator('.lang-bar-row').count() === 2, '應顯示韓文與中文的說話時間');
+  assert(await A.locator('.milestone.got:has-text("第一次交流")').count() === 1, '應取得「第一次交流」徽章');
+  await A.goto(`${BASE}#/chat`);
+  await A.waitForSelector('.chat-item:has-text("金敏俊") .streak');
 });
 await step('隱私：關閉公開系所後，非語伴看不到；語伴仍看得到', async () => {
   await A.goto(`${BASE}#/settings/privacy`);

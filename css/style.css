@@ -3060,3 +3060,38 @@ select:not([multiple]):not([size]), .field select:not([multiple]):not([size]) {
   .session-grid { grid-template-columns: 1fr; }
   .summary-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* ---------- 學習歷程與連續週數 ---------- */
+.streak { display: inline-flex; align-items: center; gap: 2px; font-size: .78rem; font-weight: 700; color: #e8590c; background: #fff4e6; border-radius: 999px; padding: 1px 8px; vertical-align: 1px; white-space: nowrap; }
+.streak.at-risk { color: #868e96; background: #f1f3f5; }
+.streak.none { color: #adb5bd; background: transparent; }
+.streak.big { font-size: 1rem; padding: 4px 12px; }
+.progress-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.progress-stats .card { text-align: center; padding: 18px 10px; }
+.progress-stats b { display: block; font-size: 2rem; color: var(--primary-dark); }
+.progress-stats span { font-size: .88rem; color: var(--muted); }
+.progress-grid { margin-bottom: 16px; }
+.streak-list .list-item { gap: 10px; }
+.week-chart { display: grid; grid-template-columns: repeat(8, 1fr); gap: 8px; align-items: end; height: 180px; padding-top: 10px; }
+.week-col { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; gap: 4px; }
+.week-bar { width: 70%; min-height: 3px; background: var(--primary); opacity: .45; border-radius: 6px 6px 2px 2px; }
+.week-col.now .week-bar { opacity: 1; }
+.week-col.now .week-label { color: var(--primary-dark); font-weight: 700; }
+.week-val { font-size: .75rem; color: var(--muted); min-height: 1em; }
+.week-label { font-size: .72rem; color: var(--muted); }
+.lang-bars { display: flex; flex-direction: column; gap: 10px; }
+.lang-bar-row { display: grid; grid-template-columns: 150px 1fr 70px; align-items: center; gap: 10px; }
+.lang-name small.chip { font-size: .7rem; padding: 0 6px; }
+.lang-track { height: 12px; background: var(--primary-soft); border-radius: 999px; overflow: hidden; }
+.lang-track span { display: block; height: 100%; background: var(--primary); border-radius: 999px; }
+.lang-min { text-align: right; font-size: .85rem; color: var(--muted); }
+.badge-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.milestone { border: 1px dashed var(--line, #dee2e6); border-radius: 14px; padding: 14px 10px; text-align: center; opacity: .5; filter: grayscale(1); }
+.milestone.got { opacity: 1; filter: none; border-style: solid; border-color: var(--primary-soft); background: var(--primary-soft); }
+.milestone-icon { display: block; font-size: 1.8rem; }
+.milestone strong { display: block; margin: 4px 0 2px; }
+.milestone small { color: var(--muted); font-size: .78rem; }
+@media (max-width: 860px) {
+  .progress-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lang-bar-row { grid-template-columns: 100px 1fr 60px; }
+}

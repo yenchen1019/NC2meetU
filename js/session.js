@@ -219,10 +219,25 @@ function sessionSummary(me, o, m, st) {
     ${(st.topics || []).length ? `<ul class="summary-topics">${st.topics.map(id => TOPICS.find(t => t.id === id)).filter(Boolean).map(t => `<li>${esc(t.zh)}</li>`).join('')}</ul>` : ''}
     <div class="session-controls">
       <a class="btn primary" href="#/chat/${esc(o.id)}">${ICONS.chat} ${searchLabel('在聊天室約下次')}</a>
-      <a class="btn soft" href="#/schedule">${ICONS.clock} ${searchLabel('安排下一次交流')}</a>
+      ${nextWeekButton(me, o, m)}
       <button class="btn ghost" data-action="session-restart" data-id="${esc(m.id)}">↺ ${searchLabel('再來一次')}</button>
     </div>
   </section>`;
+}
+
+/** 下週同一時間：已經提出過就顯示狀態 */
+function nextWeekDate(m) {
+  const [y, mo, d] = m.date.split('-').map(Number);
+  const dt = new Date(y, mo - 1, d + 7);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
+function nextWeekButton(me, o, m) {
+  const date = nextWeekDate(m);
+  const exists = db().meetings.some(x => x.date === date && x.participants?.includes(o.id) && x.participants?.includes(me.id)
+    && ['proposed', 'confirmed'].includes(x.status));
+  return exists
+    ? `<a class="btn soft" href="#/schedule">${ICONS.check} ${searchLabel('已約好下週')}</a>`
+    : `<button class="btn soft" data-action="session-again" data-id="${esc(m.id)}">${ICONS.clock} ${searchLabel('下週同一時間再約')}</button>`;
 }
 
 /* ---------- 動作 ---------- */
@@ -304,8 +319,26 @@ Object.assign(actions, {
       const now = Date.now();
       const st = ctx.st;
       const pausedMs = st.status === 'paused' ? (st.pausedMs || 0) + (now - st.pausedAt) : (st.pausedMs || 0);
-      run(() => Store.updateSession(ctx.m.id, { status: 'ended', endedAt: now, pausedAt: null, pausedMs }));
+      const patch = { status: 'ended', endedAt: now, pausedAt: null, pausedMs };
+      const split = sessionSplit({ ...st, ...patch });
+      const log = {
+        meetingId: ctx.m.id, participants: ctx.m.participants, pairId: Store.pairId(ctx.me.id, ctx.o.id),
+        date: ctx.m.date, endedAt: now, langs: st.langs || [], langMs: split,
+        minutes: Math.round((split[0] + split[1]) / 6000) / 10, topics: (st.topics || []).length,
+      };
+      run(() => Store.endSession(ctx.m.id, patch, log));
     }, ui('結束交流'), true);
+  },
+  'session-again'(el) {
+    const ctx = sessionContext(el.dataset.id);
+    if (!ctx) return;
+    const m = ctx.m;
+    el.disabled = true;
+    const [startMinute, endMinute] = meetingMinutes(m); // 舊資料沒有起訖分鐘時依時段推算
+    run(() => Store.proposeMeeting(ctx.o.id, {
+      slot: m.slot, date: nextWeekDate(m), startMinute, endMinute,
+      mode: m.mode, link: m.link || '', place: m.place || '', note: m.note || '',
+    }), ui('已提出下週同一時間，等待 {name} 確認', { name: ctx.o.name }));
   },
   'session-restart'(el) {
     const ctx = sessionContext(el.dataset.id);
