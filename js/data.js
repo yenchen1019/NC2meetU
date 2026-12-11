@@ -69,12 +69,11 @@ function fmtDate(d) {
 }
 const todayStr = () => fmtDate(new Date());
 
-/** 從明天起，找出接下來 count 個符合指定星期（0 = 週一）的日期 */
+/** 從今天起，找出接下來 count 個符合指定星期（0 = 週一）的日期 */
 function nextDatesForDay(day, count) {
   const res = [];
   const d = new Date();
   d.setHours(0, 0, 0, 0);
-  d.setDate(d.getDate() + 1);
   while (res.length < count) {
     if ((d.getDay() + 6) % 7 === day) res.push(fmtDate(d));
     d.setDate(d.getDate() + 1);

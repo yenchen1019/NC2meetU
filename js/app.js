@@ -1201,9 +1201,12 @@ function proposeForm(me, o, common, extrasOpen) {
     return `<p class="muted">你們目前沒有共同的可交流時段。可以到 <a href="#/profile" data-ui-text="我的語言檔案">我的語言檔案</a> 增加時段，或透過聯絡方式另外討論。</p>`;
   }
   const days = [...new Set(common.map(slot => parseSlot(slot)[0]))];
-  const dates = days.flatMap(day => nextDatesForDay(day, 3)).sort();
-  const suggested = dates.flatMap(date => common.filter(slot => parseSlot(slot)[0] === meetingDay(date))
-    .map(slot => ({ date, startMinute: parseSlot(slot)[1] * 60, endMinute: (parseSlot(slot)[1] + 1) * 60 })));
+  const slotsOn = date => common.filter(slot => parseSlot(slot)[0] === meetingDay(date))
+    .map(slot => ({ date, startMinute: parseSlot(slot)[1] * 60, endMinute: (parseSlot(slot)[1] + 1) * 60 }));
+  // 從今天起算；今天的共同時段都已開始的話就不列出今天
+  const dates = days.flatMap(day => nextDatesForDay(day, 4)
+    .filter(date => slotsOn(date).some(proposal => !meetingHasStarted(proposal))).slice(0, 3)).sort();
+  const suggested = dates.flatMap(date => slotsOn(date).filter(proposal => !meetingHasStarted(proposal)));
   const initial = suggested.find(proposal => !proposalConflict(proposal, me, o)) ?? suggested[0];
   const initialRanges = slotRanges(common.filter(slot => parseSlot(slot)[0] === meetingDay(initial.date)))
     .map(range => range.split(' ')[1]).join(' / ');
