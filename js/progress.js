@@ -33,8 +33,10 @@ function myExchanges(me) {
     const o = otherOf(m, me);
     if (!o) return;
     const [s, e] = meetingMinutes(m);
+    // 用交流模式完成的，以實際結束的日期計算（提早交流也算在那一週）；否則以排定日期計算
+    const date = log?.endedAt ? dayStr(new Date(log.endedAt)) : m.date;
     list.push({
-      id: m.id, partner: o, date: m.date, week: weekKey(m.date),
+      id: m.id, partner: o, date, week: weekKey(date),
       minutes: log ? log.minutes : (e - s), log: log || null,
     });
   });
@@ -44,7 +46,8 @@ function myExchanges(me) {
     const otherId = (l.participants || []).find(id => id !== me.id);
     const o = byId(otherId);
     if (!o) return;
-    list.push({ id: l.meetingId || l.id, partner: o, date: l.date, week: weekKey(l.date), minutes: l.minutes || 0, log: l });
+    const date = l.endedAt ? dayStr(new Date(l.endedAt)) : l.date;
+    list.push({ id: l.meetingId || l.id, partner: o, date, week: weekKey(date), minutes: l.minutes || 0, log: l });
   });
   return list.sort((a, b) => a.date.localeCompare(b.date));
 }
