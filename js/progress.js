@@ -131,10 +131,16 @@ function viewProgress(me) {
 
   return pageHead(searchLabel('我的語言學習歷程'), searchLabel('每一次交流都會記錄在這裡。維持每週和語伴交流，連續紀錄就會一直累積！'))
     + `<div class="progress-stats">
-      <div class="card"><b>${ex.length}</b><span>${searchLabel('完成的交流')}</span></div>
-      <div class="card"><b>${hours}</b><span>${searchLabel(minutes >= 60 ? '交流小時數' : '交流分鐘數')}</span></div>
-      <div class="card"><b>${partners.size}</b><span>${searchLabel('交流過的語伴')}</span></div>
-      <div class="card"><b>🔥 ${best}</b><span>${searchLabel('最長連續週數')}</span></div>
+      ${[
+        [ex.length, '次', '完成的交流', '包含交流模式完成的，以及時間已過的已確認交流'],
+        [hours, minutes >= 60 ? '小時' : '分鐘', '累積交流時間', '所有交流加起來的時間'],
+        [partners.size, '位', '交流過的語伴', '至少交流過一次的語伴人數'],
+        [`🔥 ${best}`, '週', '最長連續週數', '和同一位語伴每週都有交流的最長紀錄'],
+      ].map(([num, unit, label, desc]) => `<div class="card progress-stat">
+        <span class="progress-stat-label">${searchLabel(label)}</span>
+        <b>${num}<small>${searchLabel(unit)}</small></b>
+        <span class="progress-stat-desc">${searchLabel(desc)}</span>
+      </div>`).join('')}
     </div>
     <div class="grid-2 progress-grid">
       <section class="card">

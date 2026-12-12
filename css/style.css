@@ -3067,9 +3067,11 @@ select:not([multiple]):not([size]), .field select:not([multiple]):not([size]) {
 .streak.none { color: #adb5bd; background: transparent; }
 .streak.big { font-size: 1rem; padding: 4px 12px; }
 .progress-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
-.progress-stats .card { text-align: center; padding: 18px 10px; }
-.progress-stats b { display: block; font-size: 2rem; color: var(--primary-dark); }
-.progress-stats span { font-size: .88rem; color: var(--muted); }
+.progress-stats .card { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; padding: 18px 12px; margin-bottom: 0; }
+.progress-stat-label { font-size: .92rem; font-weight: 700; color: var(--text); }
+.progress-stats b { display: block; font-size: 2rem; line-height: 1.2; color: var(--primary-dark); font-variant-numeric: tabular-nums; }
+.progress-stats b small { font-size: .95rem; font-weight: 600; margin-left: 3px; color: var(--muted); }
+.progress-stat-desc { font-size: .78rem; line-height: 1.4; color: var(--muted); }
 .progress-grid { margin-bottom: 16px; }
 .streak-list .list-item { gap: 10px; }
 .week-chart { display: grid; grid-template-columns: repeat(8, 1fr); gap: 8px; align-items: end; height: 180px; padding-top: 10px; }
