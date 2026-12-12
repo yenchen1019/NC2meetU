@@ -556,7 +556,7 @@ await step('學習歷程：記錄交流次數、各語言說話時間、徽章�
   await A.goto(`${BASE}#/progress`);
   await A.waitForSelector('text=我的語言學習歷程');
   const first = await A.locator('.progress-stats b').first().textContent();
-  assert(first.trim() === '1', `完成的交流應為 1，實際 ${first}`);
+  assert(parseInt(first, 10) === 1, `完成的交流應為 1，實際 ${first}`);
   assert(await A.locator('.lang-bar-row').count() === 2, '應顯示韓文與中文的說話時間');
   assert(await A.locator('.milestone.got:has-text("第一次交流")').count() === 1, '應取得「第一次交流」徽章');
   await A.goto(`${BASE}#/chat`);
