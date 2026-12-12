@@ -119,6 +119,7 @@
 │   └── seed.mjs             把示範資料寫入 Firebase
 └── test/
     ├── e2e.mjs              自動化測試：多個分頁模擬多位使用者
+    ├── rules.test.mjs       安全規則測試（Firestore 模擬器）
     └── fake-firebase/       測試用的假 Firebase（不需連網）
 ```
 
@@ -130,9 +131,15 @@ npx playwright install chromium
 npm test
 ```
 
-測試會開好幾個分頁，模擬「註冊與驗證 → 搜尋 → 邀請 → 對方即時看到並接受 → 安排時間 → 檢舉封鎖 → 管理者停權」的完整流程，共 25 個檢查項目。測試使用 `test/fake-firebase` 的假資料庫，不會動到真正的 Firebase。
+測試會開好幾個分頁，模擬「註冊與驗證 → 搜尋 → 邀請 → 對方即時看到並接受 → 安排時間 → 檢舉封鎖 → 管理者停權」的完整流程，共 54 個檢查項目。測試使用 `test/fake-firebase` 的假資料庫，不會動到真正的 Firebase。
 
-安全規則需要在 Firebase 主控台 → Firestore →「規則」→「規則測試工具」驗證，或用 Firebase 模擬器（`firebase emulators:start`）測試。
+### 安全規則測試
+
+```bash
+npm run test:rules
+```
+
+在本機啟動 Firestore 模擬器，直接拿 `firestore.rules` 測 25 個情境：未驗證／非政大信箱被擋、不能自己改角色或解除停權、聯絡方式只對未封鎖的語伴公開、邀請與配對的限制、聊天訊息連管理者都讀不到、只能收回自己的訊息等。需要 Java（模擬器用），不會連到正式的 Firebase 專案。
 
 ## 不在範疇內（Out of Scope）
 

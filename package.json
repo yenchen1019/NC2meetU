@@ -6,10 +6,14 @@
   "scripts": {
     "seed": "node scripts/seed.mjs",
     "seed:reset": "node scripts/seed.mjs --reset",
-    "test": "node test/e2e.mjs"
+    "test": "node test/e2e.mjs",
+    "test:rules": "firebase emulators:exec --only firestore --project demo-nc2meetu \"node --test test/rules.test.mjs\""
   },
   "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "firebase": "^13.5.0",
     "firebase-admin": "^12.0.0",
+    "firebase-tools": "^15.39.0",
     "playwright": "^1.45.0"
   }
 }
