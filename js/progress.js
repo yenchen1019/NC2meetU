@@ -78,8 +78,8 @@ function bestStreak(exchanges) {
 function streakBadge(me, o) {
   const { streak, doneThisWeek } = partnerStreak(me, o);
   if (!streak) return '';
-  const title = ui('和 {name} 連續 {n} 週都有交流', { name: o.name, n: streak });
-  return `<span class="streak ${doneThisWeek ? '' : 'at-risk'}" title="${esc(title)}" aria-label="${esc(title)}">🔥 ${streak}</span>`;
+  const title = ui('和 {name} 連續 {n} 週都有交流', { name: o.name, n: progressNumber(streak) });
+  return `<span class="streak ${doneThisWeek ? '' : 'at-risk'}" title="${esc(title)}" aria-label="${esc(title)}">🔥 ${progressNumber(streak)}</span>`;
 }
 
 /** 首頁提醒：本週還沒交流、連續紀錄快斷掉的語伴 */
@@ -88,7 +88,7 @@ function streakReminders(me) {
   return partnersOf(me).map(o => ({ o, s: partnerStreak(me, o, ex) }))
     .filter(({ s }) => s.streak && !s.doneThisWeek)
     .map(({ o, s }) => `<li><a href="#/chat/${esc(o.id)}"><span><strong>${searchLabel('這週還沒跟 {name} 交流', { name: o.name })}</strong>
-      <small>${searchLabel('約個時間，維持 🔥 {n} 週的連續紀錄！', { n: s.streak })}</small></span>${ICONS.forward}</a></li>`).join('');
+      <small>${searchLabel('約個時間，維持 🔥 {n} 週的連續紀錄！', { n: progressNumber(s.streak) })}</small></span>${ICONS.forward}</a></li>`).join('');
 }
 
 /* ---------- 徽章 ---------- */
@@ -105,6 +105,8 @@ function progressBadges(stats) {
 }
 
 /* ---------- 頁面：我的語言學習歷程 ---------- */
+const progressNumber = value => new Intl.NumberFormat(uiLocale).format(value);
+
 function viewProgress(me) {
   const ex = myExchanges(me);
   const minutes = ex.reduce((sum, x) => sum + (x.minutes || 0), 0);
@@ -129,16 +131,19 @@ function viewProgress(me) {
 
   const partnerRows = partnersOf(me).map(o => ({ o, s: partnerStreak(me, o, ex) }))
     .sort((a, b) => b.s.streak - a.s.streak || b.s.total - a.s.total);
-  const hours = minutes >= 60 ? `${(minutes / 60).toFixed(1)}` : `${Math.round(minutes)}`;
+  const duration = minutes >= 60
+    ? new Intl.NumberFormat(uiLocale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(minutes / 60)
+    : progressNumber(Math.round(minutes));
+  const weekLabel = new Intl.DateTimeFormat(uiLocale, { month: 'numeric', day: 'numeric' });
   const badges = progressBadges(stats);
 
   return pageHead(searchLabel('我的語言學習歷程'), searchLabel('每一次交流都會記錄在這裡。維持每週和語伴交流，連續紀錄就會一直累積！'))
     + `<div class="progress-stats">
       ${[
-        [ex.length, '次', '完成的交流', '包含交流模式完成的，以及時間已過的已確認交流'],
-        [hours, minutes >= 60 ? '小時' : '分鐘', '累積交流時間', '所有交流加起來的時間'],
-        [partners.size, '位', '交流過的語伴', '至少交流過一次的語伴人數'],
-        [`🔥 ${best}`, '週', '最長連續週數', '和同一位語伴每週都有交流的最長紀錄'],
+        [progressNumber(ex.length), '次', '完成的交流', '包含交流模式完成的，以及時間已過的已確認交流'],
+        [duration, minutes >= 60 ? '小時' : '分鐘', '累積交流時間', '所有交流加起來的時間'],
+        [progressNumber(partners.size), '位', '交流過的語伴', '至少交流過一次的語伴人數'],
+        [`🔥 ${progressNumber(best)}`, '週', '最長連續週數', '有交流的最長連續週數'],
       ].map(([num, unit, label, desc]) => `<div class="card progress-stat">
         <span class="progress-stat-label">${searchLabel(label)}</span>
         <b>${num}<small>${searchLabel(unit)}</small></b>
@@ -151,9 +156,9 @@ function viewProgress(me) {
         ${partnerRows.length ? `<ul class="list streak-list">${partnerRows.map(({ o, s }) => `
           <li class="list-item">${avatar(o, 'sm')}<div class="grow"><strong>${esc(o.name)}</strong>
             <small class="muted">${s.streak
-              ? (s.doneThisWeek ? searchLabel('本週已交流，連續 {n} 週', { n: s.streak }) : searchLabel('本週還沒交流，再約一次就能延續！'))
-              : searchLabel('累積 {n} 週有交流', { n: s.total })}</small></div>
-            <span class="streak big ${s.streak && !s.doneThisWeek ? 'at-risk' : ''} ${s.streak ? '' : 'none'}">🔥 ${s.streak}</span>
+              ? (s.doneThisWeek ? searchLabel('本週已交流，連續 {n} 週', { n: progressNumber(s.streak) }) : searchLabel('本週還沒交流，再約一次就能延續！'))
+              : searchLabel('累積 {n} 週有交流', { n: progressNumber(s.total) })}</small></div>
+            <span class="streak big ${s.streak && !s.doneThisWeek ? 'at-risk' : ''} ${s.streak ? '' : 'none'}">🔥 ${progressNumber(s.streak)}</span>
             <a class="btn soft sm" href="#/chat/${esc(o.id)}">${searchLabel('約下次')}</a></li>`).join('')}</ul>`
           : `<p class="empty">${searchLabel('目前沒有已配對的語伴。')} <a href="#/search">${searchLabel('搜尋學伴')}</a></p>`}
       </section>
@@ -161,9 +166,9 @@ function viewProgress(me) {
         <h2>${searchLabel('最近 8 週的交流時間')}</h2>
         <div class="week-chart" role="img" aria-label="${searchLabel('最近 8 週的交流時間')}">
           ${weeks.map((w, i) => `<div class="week-col ${w === thisWeek ? 'now' : ''}">
-            <span class="week-val">${perWeek[i] ? Math.round(perWeek[i]) : ''}</span>
+            <span class="week-val">${perWeek[i] ? esc(progressNumber(Math.round(perWeek[i]))) : ''}</span>
             <span class="week-bar" style="height:${Math.round((perWeek[i] / maxWeek) * 100)}%"></span>
-            <span class="week-label">${Number(w.slice(5, 7))}/${Number(w.slice(8))}</span></div>`).join('')}
+            <span class="week-label">${esc(weekLabel.format(new Date(w + 'T00:00:00')))}</span></div>`).join('')}
         </div>
         <p class="hint">${searchLabel('單位：分鐘。標示的是每週的週一。')}</p>
       </section>
@@ -173,7 +178,7 @@ function viewProgress(me) {
       ${langRows.length ? `<div class="lang-bars">${langRows.map(([l, mins]) => `
         <div class="lang-bar-row"><span class="lang-name">${esc(uiLanguage(l))}${me.learning.some(x => x.lang === l) ? ` <small class="chip">${searchLabel('學習中')}</small>` : ''}</span>
           <span class="lang-track"><span style="width:${Math.max(3, Math.round((mins / maxLang) * 100))}%"></span></span>
-          <span class="lang-min">${Math.round(mins)} ${searchLabel('分鐘')}</span></div>`).join('')}</div>`
+          <span class="lang-min">${esc(progressNumber(Math.round(mins)))} ${searchLabel('分鐘')}</span></div>`).join('')}</div>`
         : `<p class="muted">${searchLabel('使用「交流模式」完成交流後，這裡會顯示每種語言實際說了多久。')}</p>`}
     </section>
     <section class="card">
